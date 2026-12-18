@@ -1,0 +1,156 @@
+package com.ikuka.tide.content
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.core.ecs.*
+import com.pico.spatial.core.ecs.event.SceneEvents
+import com.pico.spatial.core.ecs.resource.*
+import com.pico.spatial.core.ecs.anchor.AnchorTarget
+import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.core.math.EulerAngles
+import android.util.Log
+import kotlin.math.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import com.pico.spatial.ui.foundation.gesture.*
+import com.pico.spatial.core.math.Color4
+
+@Composable
+fun HomeStage(){
+    val ctx=LocalContext.current
+    val nursery=remember { Nursery(ctx.applicationContext) }
+    val pet=nursery.pet
+    val inputs=nursery.tracker
+    key(pet){ InputSetup(ctx,inputs) }
+    DisposableEffect(nursery){onDispose {nursery.pet.release()}}
+    SpatialView(Modifier.fillMaxSize().pointerInput(nursery) {
+        detectSpatialTapGesture(ctx,TargetEntity.any { it.getName()=="Blue Whale" }) { nursery.pet.touch() }
+    },attachments={
+        AttachmentPanel("menu"){ Dashboard(nursery) }
+        AttachmentPanel("echo"){ EchoWindow(nursery.pet) }
+        AttachmentPanel("tideBell"){ TideBell(nursery.pet) }
+    }) { content, attachments ->
+        val camera=AnchorEntity(AnchorTarget.createCameraTarget())
+        content.addEntity(camera)
+        attachments.entity("menu")?.let { menu ->
+            camera.addChild(menu)
+            menu.components.set(TransformComponent().apply { position=Vector3(.03f,-.281f,-.96f) })
+        }
+        val home=Entity()
+        home.components.set(AnchorComponent(AnchorTarget.createCameraTarget(),AnchorComponent.TrackingMode.ONCE))
+        content.addEntity(home)
+        val activity=Entity()
+        home.addChild(activity)
+        val echo=attachments.entity("echo")
+        echo?.let{
+            camera.addChild(it)
+            it.components.set(TransformComponent().apply{
+                position=Vector3(.405f,.184f,-1.04f)
+                eulerAngles=EulerAngles(8f,-19f,0f)
+            })
+            it.enabled=false
+        }
+        val bell=attachments.entity("tideBell")
+        val bellPose=TransformComponent()
+        bell?.let{ home.addChild(it);it.components.set(bellPose);it.enabled=false }
+        val night=UnlitMaterial.create(BlendingMode.OPAQUE).apply{
+            setCullingMode(MaterialCullingMode.NONE)
+            setBaseColor(Color4(.05f,.17f,.26f,1f))
+        }
+        val dome=ModelEntity(MeshResource.createSphere(8f),night)
+        camera.addChild(dome)
+        val calf=Calf(ctx)
+        val body=calf.entity
+        val tr=TransformComponent()
+        body.components.set(tr)
+        body.components.set(InteractableComponent())
+        body.createCollisionShapes(false)
+        activity.addChild(body)
+        val bead=MeshResource.createSphere(1f)
+        val amber=UnlitMaterial.create(BlendingMode.OPAQUE).apply{setBaseColor(Color4(1f,.58f,.23f,1f))}
+        val foam=UnlitMaterial.create(BlendingMode.OPAQUE).apply{setBaseColor(Color4(.46f,.93f,1f,1f))}
+        val dots=List(22){ i ->
+            val e=ModelEntity(bead,if(i<3) amber else foam)
+            val trans=TransformComponent()
+            e.components.set(trans)
+            activity.addChild(e)
+            e.enabled=false
+            e to trans
+        }
+        val ocean=lazy {Ocean(home)}
+        
+        var tracker=inputs
+        var previous=pet
+        var clock=0f
+        content.subscribe(SceneEvents.Update::class.java){ e ->
+            val pet=nursery.pet
+            if(previous!==pet){previous=pet;tracker=nursery.tracker}
+            if(!pet.catalog)tracker.tick()
+            clock+=e.deltaTime.coerceIn(0f,.07f)
+            if(dome.selfEnabled!=pet.catalog)dome.enabled=pet.catalog
+            pet.step(e.deltaTime.coerceIn(0f,.07f))
+            val l=pet.life
+            if(l.spell!=null || l.visit==Place.WINDOW || ocean.isInitialized()) ocean.value.step(l,pet)
+            val window=l.marks[Place.WINDOW]
+            val visible=!pet.catalog && window!=null && l.visit==Place.WINDOW && l.folded
+            if(bell!=null && bell.selfEnabled!=visible)bell.enabled=visible
+            val listening=l.lesson!=null && !pet.catalog
+            if(echo!=null && echo.selfEnabled!=listening)echo.enabled=listening
+            if(visible){
+                bellPose.position=Vector3(window.x,window.y+.54f,window.z)
+                bellPose.scaleVector=Vector3(1.65f,1.65f,1.65f)
+                bellPose.eulerAngles=EulerAngles(0f,57.29578f*atan2(pet.view.x-window.x,pet.view.z-window.z),0f)
+            }
+            if(pet.catalog){
+                tr.position=Vector3(.02f,.116f+.014f*sin(clock),-1.05f)
+                tr.eulerAngles=EulerAngles(0f,14f+10f*sin(clock*.56f),-4f)
+                tr.scaleVector=Vector3(.58f,.58f,.58f)
+                calf.move(clock*1.51f,0f,1f,.31f)
+                dots.forEachIndexed{i,(dot,tf)->
+                    if(!dot.selfEnabled)dot.enabled=true
+                    tf.position=Vector3(.81f*sin(35f*i)+.03f*sin(clock+i),((.137f*i+.04f*clock)%1.25f)-.47f,-1.48f)
+                    val r=.002f+.002f*(i%3)
+                    tf.scaleVector=Vector3(r,r,r)
+                }
+                return@subscribe
+            }
+            val p=pet.pose
+            val s=pet.scale
+            val len=pet.length
+            tr.position=Vector3(.04f+p.x*s,p.y*s,p.z*s)
+            tr.eulerAngles=EulerAngles(p.pitch,p.yaw,p.roll)
+            tr.scaleVector=Vector3(len,len,len)
+            calf.move(pet.phase,pet.curl,pet.eye,pet.stroke,pet.bite,pet.bank,pet.swim,pet.swim.lean+.075f*sin(pet.phase*.58f)+.24f*pet.curl)
+            dots.forEachIndexed { i,(dot,tf) ->
+                val feed=i<3
+                val ring=i>=10
+                val q=max(pet.joy,max(pet.breath,if(l.heartTime>0f) 1f-l.heartTime/1.7f else 0f))
+                val active=if(ring) pet.ring>.001f else if(feed) pet.food>.005f else q>.001f && q<1f
+                if(dot.selfEnabled!=active) dot.enabled=active
+                if(active){
+                    val a=if(ring)(i-10)*.523599f+pet.ring else i*2.4f
+                    val r=if(ring).006f*sin(pet.ring*3.14159f) else if(feed) .006f*pet.food else .0039f*sin(q*3.14159f)
+                    val h=pet.swim.yaw
+                    val point=if(feed)pet.swim.lure(len) else Site(pet.swim.x-.187f*len*cos(h),pet.swim.y,pet.swim.z+.187f*len*sin(h))
+                    val spread=if(ring).08f+.13f*pet.ring else if(feed).013f else .017f+q*.055f
+                    val drop=if(ring)spread*sin(a) else if(feed).012f*sin(a) else .018f+q*(.13f+.034f*sin(a))
+                    tf.position=Vector3(point.x+cos(a)*spread*s,point.y+drop*s,point.z+(if(ring).04f else sin(a)*spread*s))
+                    tf.scaleVector=Vector3(r*s,r*s,r*s)
+                }
+            }
+        }
+    }
+}
