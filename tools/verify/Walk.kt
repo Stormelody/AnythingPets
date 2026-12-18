@@ -70,7 +70,12 @@ fun main(){
             until{mood==Mood.ROAM}
             repeat(350){step(.016f)}
             check(abs(length-1.5f)<.001f)
-            life.clearSpell()
+            finishTour()
+            if(run==0){
+                repeat(4000){step(.016f)}
+                check(farewell && life.visit==null && !invite && !life.knocking)
+            }
+            farewell=false
             action(Mood.EAT);action(Mood.EAT);until{mood==Mood.ROAM}
             check(life.tasted)
         }

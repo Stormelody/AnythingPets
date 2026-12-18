@@ -199,7 +199,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(guided) life.folded=true
     }
     fun touch(){
-        if(catalog || !life.admitted)return
+        if(catalog || farewell || !life.admitted)return
         if(life.singing)answer() else if(mood==Mood.NAP) action(Mood.WAKE) else if(canTouch && (!guided || life.g.recall && !life.touched)) life.head()
     }
     fun action(to:Mood){
@@ -247,7 +247,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(catalog)return
         clock+=dt
         if(mood!=Mood.NAP)life.advance(dt)
-        if(life.admitted)life.tick(dt,mood==Mood.ROAM)
+        if(life.admitted)life.tick(dt,mood==Mood.ROAM && !farewell)
         bite=0f
         breath=0f
         bank=.13f*sin(clock*.91f)
@@ -301,7 +301,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 return
             }
             if(l.hunger<75)asked=false
-            if(!guided && !l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
+            if(!guided && !farewell && !l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
                 magic==null && goal==null && l.hunger<75 && l.hint.isEmpty()){
                 invite=true
                 nextInvite=clock+68f
