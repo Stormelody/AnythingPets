@@ -40,6 +40,7 @@ fun HomeStage(){
         detectSpatialTapGesture(ctx,TargetEntity.any { it.getName()=="Blue Whale" }) { nursery.pet.touch() }
     },attachments={
         AttachmentPanel("menu"){ Dashboard(nursery) }
+        AttachmentPanel("title"){ Box(Modifier.size(780.dp,189.dp)){Masthead()} }
         AttachmentPanel("echo"){ EchoWindow(nursery.pet) }
         AttachmentPanel("tideBell"){ TideBell(nursery.pet) }
     }) { content, attachments ->
@@ -54,6 +55,11 @@ fun HomeStage(){
         content.addEntity(home)
         val activity=Entity()
         home.addChild(activity)
+        val title=attachments.entity("title")
+        title?.let{
+            camera.addChild(it)
+            it.components.set(TransformComponent().apply{position=Vector3(.02f,.36f,-1.07f)})
+        }
         val echo=attachments.entity("echo")
         echo?.let{
             camera.addChild(it)
@@ -100,6 +106,7 @@ fun HomeStage(){
             if(previous!==pet){previous=pet;tracker=nursery.tracker}
             if(!pet.catalog)tracker.tick()
             clock+=e.deltaTime.coerceIn(0f,.07f)
+            if(title!=null && title.selfEnabled!=pet.catalog)title.enabled=pet.catalog
             if(dome.selfEnabled!=pet.catalog)dome.enabled=pet.catalog
             pet.step(e.deltaTime.coerceIn(0f,.07f))
             val l=pet.life
@@ -115,10 +122,10 @@ fun HomeStage(){
                 bellPose.eulerAngles=EulerAngles(0f,57.29578f*atan2(pet.view.x-window.x,pet.view.z-window.z),0f)
             }
             if(pet.catalog){
-                tr.position=Vector3(.02f,.116f+.014f*sin(clock),-1.05f)
-                tr.eulerAngles=EulerAngles(0f,14f+10f*sin(clock*.56f),-4f)
-                tr.scaleVector=Vector3(.58f,.58f,.58f)
-                calf.move(clock*1.51f,0f,1f,.31f)
+                tr.position=Vector3(.035f+.057f*cos(clock*.64f),.045f+.035f*sin(clock*1.15f),-1.09f+.063f*sin(clock*.64f))
+                tr.eulerAngles=EulerAngles(0f,14f+15f*sin(clock*.56f),-3f-6f*cos(clock*1.15f))
+                tr.scaleVector=Vector3(.73f,.73f,.73f)
+                calf.move(clock*2.35f,0f,1f-exp(-((clock%5.3f-2.7f)*10f).pow(2)),.69f,bank=.17f*cos(clock*1.15f),lean=.12f*sin(clock*.76f))
                 dots.forEachIndexed{i,(dot,tf)->
                     if(!dot.selfEnabled)dot.enabled=true
                     tf.position=Vector3(.81f*sin(35f*i)+.03f*sin(clock+i),((.137f*i+.04f*clock)%1.25f)-.47f,-1.48f)

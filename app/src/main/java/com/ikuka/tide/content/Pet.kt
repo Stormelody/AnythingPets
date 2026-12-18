@@ -37,6 +37,18 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     val life=Life(memory,feeds,fast)
     var catalog by mutableStateOf(!life.admitted)
     var confirm by mutableStateOf(false)
+    var library by mutableStateOf(!fast)
+    var guided by mutableStateOf(fast && !memory.getBoolean("completed",false))
+    var farewell by mutableStateOf(false)
+    fun finishTour(){
+        farewell=life.spell!=null
+        if(life.singing)silence()
+        life.clearSpell()
+        life.cancel()
+        guided=false
+        life.folded=true
+        memory.edit().putBoolean("completed",true).apply()
+    }
     private var responding=false
     private var knockAt=0f
     fun windowTrip(){
@@ -124,12 +136,18 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     var joy=0f
     val scale get()=distanceScale(length)
     var pose=Pose(0f,0f,0f,0f,0f,0f)
+    private var softNod=0f
+    private var softRoll=0f
+    private var softEye=1f-curl
+    private var atRest=0f
     private fun updatePose(nod:Float=0f){
         val s=scale
         val h=swim.yaw
-        val bob=(if(life.singing).02f else .007f)*sin(clock*1.52f)*s
-        pose=Pose((swim.x+.27f*length*cos(h)-.04f)/s,
-            (swim.y+bob-.27f*length*sin(swim.tilt))/s,(swim.z-.27f*length*sin(h))/s,h*57.29578f,0f,0f)
+        val bob=(.009f+.015f*atRest)*sin(clock*1.52f)*s
+        val sway=atRest*.014f*s*cos(1.17f*clock)
+        val rock=atRest*.095f*sin(clock*1.3f)
+        pose=Pose((swim.x+sway+.27f*length*cos(h+rock)-.04f)/s,
+            (swim.y+bob-.27f*length*sin(swim.tilt))/s,(swim.z-.27f*length*sin(h+rock))/s,(h+rock)*57.29578f,0f,0f)
         swim.spine(length,curl,nod)
     }
     init {
@@ -152,7 +170,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     fun release(){life.save();sound.release()}
     fun touch(){
         if(catalog)return
-        if(life.singing)answer() else if(mood==Mood.NAP) action(Mood.WAKE) else if(canTouch) life.head()
+        if(life.singing)answer() else if(mood==Mood.NAP) action(Mood.WAKE) else if(canTouch && (!guided || life.g.recall && !life.touched)) life.head()
     }
     fun action(to:Mood){
         if(mood==Mood.NAP && to!=Mood.WAKE) return
@@ -211,7 +229,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         val blink=1f-exp(-((clock%6.8f-4.8f)*13f).pow(2))
         eye=blink
         val s=scale
-        var nod=0f
+        var nod=.057f*sin(clock*1.4f+.4f)
         val l=life
         val wide=roamingWide && l.spell==null
         var hub=if(wide)Site(0f,.06f,-.05f) else Site(.049f*s*sin(clock*.29f),.05f*s,-s*(1.33f+.068f*sin(clock*.37f)))
@@ -253,7 +271,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 return
             }
             if(l.hunger<75)asked=false
-            if(!l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
+            if(!guided && !l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
                 magic==null && goal==null && l.hunger<75 && l.hint.isEmpty()){
                 invite=true
                 nextInvite=clock+68f
@@ -266,9 +284,9 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         }
         val active=mood!=Mood.NAP && mood!=Mood.WAKE
         if(active){
-            val pulse=.5f+.5f*cos(clock*1.65f-.7f)
+            val pulse=.5f+.5f*cos(clock*1.1f-.7f+.68f*sin(clock*.73f))
             val pace=when{
-                goal==null->(.237f+.112f*pulse)*(.60f+l.energy*.004f+l.g.motion*.001f)
+                goal==null->(.15f+.159f*pulse)*(.60f+l.energy*.004f+l.g.motion*.001f)
                 mood==Mood.COME && known->.51f+l.g.brain*.0018f
                 mood==Mood.EAT->.51f
                 else->.425f
@@ -301,7 +319,10 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                         Place.WINDOW->{nod=.18f*sin(2f*at);bank+=.41f*sin(2.5f*at)}
                     }
                 }else curl=max(0f,curl-dt*.9f)
-                if(l.curious>0f){nod+=.26f;bank+=.52f*sin(l.curious*3.9f);breath=l.curious/2f}
+                if(l.curious>0f){
+                    nod+=.30f*sin(l.curious*2f);bank+=.56f*sin(l.curious*3.9f)
+                    breath=1f-l.curious/1.7f
+                }
                 if(l.g.sick){eye*=.52f;nod-=.14f}
                 if(l.knocking){nod=.30f*exp(-((knockAt-clock-1.95f)*6f).pow(2))}
                 if(clock>=nextSong && !l.quiet){
@@ -354,7 +375,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                     nod+=.115f*sin(3.14f*ring)
                     bite=.37f*sin(3.14f*ring)
                 }else ring=0f
-                if(!l.singing && after>(if(eat)1.22f else if(invite)6.5f else if(l.fast && !l.touched)10f else if(l.g.style>=5)5.2f else 3.6f) && l.patTime<=0f) enter(Mood.ROAM)
+                if(!l.singing && !(guided && responding) && after>(if(eat)1.22f else if(invite)6.5f else if(l.fast && !l.touched)10f else if(l.g.style>=5)5.2f else 3.6f) && l.patTime<=0f) enter(Mood.ROAM)
             }
             Mood.REST -> if(swim.arrived){
                 val rest=t-arrivedAt
@@ -367,10 +388,14 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
             curl=max(0f,curl-dt*.9f)
         length+=(adultSize-length)*(1f-exp(-dt*1.7f))
         val effort=(if(active)swim.speed/s else 0f).coerceIn(0f,.6f)
-        phase+=dt*(1.54f+4.5f*effort)
+        atRest+=((if(swim.arrived || mood==Mood.NAP)1f else 0f)-atRest)*(1f-exp(-dt*3f))
+        phase+=dt*(1.45f+3.75f*effort+.32f*sin(clock*.95f))
         val glide=.63f+.37f*ease(.5f+.54f*sin(clock*1.66f))
-        stroke+=((.085f*curl+(1f-curl)*(.22f+1.6f*effort)*glide)-stroke)*(1f-exp(-dt*4f))
+        stroke+=((.105f*curl+(1f-curl)*(.34f+1.36f*effort)*glide)-stroke)*(1f-exp(-dt*4f))
         bank+=swim.lean*.82f
-        updatePose(nod)
+        softNod+=(nod-softNod)*(1f-exp(-dt*7f))
+        softRoll+=(bank-softRoll)*(1f-exp(-dt*5f));bank=softRoll
+        softEye+=(eye-softEye)*(1f-exp(-dt*23f));eye=softEye
+        updatePose(softNod)
     }
 }

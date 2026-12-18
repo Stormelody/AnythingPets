@@ -44,7 +44,7 @@ def skin(u,a):
     y=(top+low)/2+(top-low)*c/2
     if c<-.28 and x<.55:
         y+=.0007*cos(34*a)*min(1,x*10,(.55-x)*12)*(-c-.28)
-    return x-.5,y,w*sin(a),.01+.96*x,.02+.96*a/(2*pi),0
+    return x-.5,y*1.12,w*1.075*sin(a),.01+.96*x,.02+.96*a/(2*pi),0
 section(128,76,skin)
 def atlas(k):return (.96,.08+.14*k)
 for sign in [1,-1]:
@@ -58,17 +58,17 @@ for sign in [1,-1]:
         w=.031*(.68+.65*sin(pi*u))*(1.005-u)**.52
         return (-.204+.157*u+w*sin(a),-.035-.089*u+.047*u**3+.009*(1.015-u)**.57*cos(a),sign*(.060+.128*u-.033*u*u),*atlas(1),sign)
     section(26,18,fin,sign==1)
-    for dx,dy,z,r,col in [(0,0,.084,.014,2),(-.001,.0004,.089,.012,3),(-.004,.004,.099,.0031,4),(.005,-.003,.099,.0014,4)]:
+    for dx,dy,z,r,col in [(0,0,.091,.017,2),(-.001,.0004,.096,.015,3),(-.005,.005,.108,.0039,4),(.005,-.003,.110,.0019,4)]:
         def eye(u,a):
             q=(u-.5)*3.135
             return (-.284+dx+r*sin(q),-.008+dy+.87*r*cos(q)*cos(a),sign*(z+r*cos(q)*sin(a)),*atlas(col),2)
         section(14,18,eye,sign<0)
     def blow(u,a):
         q=(u-.5)*3.135
-        return (-.27+.012*sin(q),.079+.002*cos(a)*cos(q)+.0025*sin(q),sign*(.005+.0028*sin(a)*cos(q)),*atlas(2),0)
+        return (-.27+.012*sin(q),.088+.002*cos(a)*cos(q)+.0025*sin(q),sign*(.005+.0028*sin(a)*cos(q)),*atlas(2),0)
     section(8,8,blow,sign<0)
 def dorsal(u,a):
-    return (.218+.052*u+.035*(1.01-u)**1.7*sin(a),.030+.042*u,.008*(1.01-u)**.8*cos(a),*atlas(0),0)
+    return (.218+.052*u+.035*(1.01-u)**1.7*sin(a),.034+.042*u,.008*(1.01-u)**.8*cos(a),*atlas(0),0)
 section(15,12,dorsal)
 v=np.array(verts,dtype='<f4'); f=np.array(indices,dtype='<u2')
 v[:,0]=(v[:,0]-v[:,0].min())/np.ptp(v[:,0])-.5
@@ -88,7 +88,7 @@ def noise(n):
     return np.asarray(Image.fromarray(np.vstack([raw,raw[:1]])).resize((W,H),Image.Resampling.BICUBIC))
 n=noise(28)*.66+noise(59)*.41+noise(119)*.26+noise(255)*.14
 spot=sat((n-.63)*2)*sat((x-.12)*5)*sat((c+.67)*2)
-body=np.array([63,119,155])+((1-c)*12+spot*43+n*6+noise(9)*6)[...,None]
+body=np.array([51,122,166])+((1-c)*12+spot*43+n*6+noise(9)*6)[...,None]
 belly=sat((-c-.28+.045*n+.19*np.cos(x*6))*3.7)
 grooves=(np.sin(a*34+.08*n)*.5+.5)**4*sat((.56-x)*16)
 pale=np.array([205,228,230])+(-23*grooves+5*n)[...,None]
@@ -101,7 +101,7 @@ for sx,sy,r in [(.245,1.71,.007),(.26,1.65,.005),(.256,1.81,.004),(.275,1.77,.00
 lip=1.32+.47*sat(x/.22)**1.5-.34*sat((x-.163)/.053)**2
 edge=sat(1.6-np.abs(t-lip)*46)*sat((.216-x)*110)
 color=color*(1-edge[...,None]*.78)
-for k,rgb in enumerate([(45,83,113),(86,128,156),(22,48,66),(5,16,27),(240,255,255)]):
+for k,rgb in enumerate([(53,104,140),(86,128,156),(22,48,66),(5,16,27),(240,255,255)]):
     u,vv=atlas(k)
     color[int((vv-.05)*H):int((vv+.05)*H),int(.93*W):]=rgb
 Image.fromarray(np.clip(color,0,255).astype('uint8')).save(out/'calf.png')

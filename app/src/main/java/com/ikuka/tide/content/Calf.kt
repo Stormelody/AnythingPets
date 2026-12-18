@@ -67,14 +67,19 @@ internal class Calf(context: Context) {
         var y=.11f*curl
         for(i in 0..256){
             val u=i/256f
-            val a=(swim?.spineTilt?.get(i)?:0f)+stroke*(.042f+.55f*u*u)*sin(phase-5.6f*u) +
+            // A stiff rostrum, flexible peduncle and delayed fluke pitch.
+            val beat=phase-4.85f*u
+            val fluke=((u-.84f)*7.2f).coerceIn(0f,1f)
+            val wave=(.065f+.90f*u*u)*sin(beat)+.085f*u*sin(2f*beat+.5f)-
+                fluke*.67f*sin(beat+.92f)
+            val a=(swim?.spineTilt?.get(i)?:0f)+stroke*wave +
                 curl*(.42f-3.42f*((u-.33f)/.67f).coerceAtLeast(0f).pow(1.28f))
             val c=cos(a)
             val s=sin(a)
-            val h=swim?.spineYaw?.get(i)?:0f
+            val h=(swim?.spineYaw?.get(i)?:0f)+.078f*u*u*sin(phase*.48f-3.2f*u)
             val ch=cos(h)
             val sh=sin(h)
-            val roll=lean*(1f-.48f*u)
+            val roll=lean*(1f-.48f*u)+.079f*sin(phase*.54f-2.9f*u)
             val cr=cos(roll)
             val sr=sin(roll)
             val k=i*12
@@ -95,7 +100,7 @@ internal class Calf(context: Context) {
             y+=s/256f
             z-=sh*c/256f
         }
-        val flap=.21f*sin(phase+.6f)*stroke+.57f*curl
+        val flap=.27f*sin(phase+.6f)*stroke+.57f*curl+.125f*cos(phase*.43f)+.08f
         val lx=cos(flap+bank)
         val ly=sin(flap+bank)
         val rx=cos(flap-bank)
@@ -112,17 +117,24 @@ internal class Calf(context: Context) {
             var ny=source[i+4]
             var nz=source[i+5]
             val part=source[i+8]
-            if(part==2f) vy=-.008f+(vy+.008f)*(.105f+.895f*eye)
+            if(part==2f){
+                vy=-.008f+(vy+.008f)*(.07f+.93f*eye)
+                vz*=.979f+.021f*eye
+            }
             else if(part!=0f){
                 val fc=if(part>0) lx else rx
                 val fs=if(part>0) ly else ry
                 val dy=vy+.037f
                 val dz=vz*part-.060f
-                vy=-.037f+dy*fc+dz*fs
+                vy=-.037f+dy*fc+dz*fs+.012f*(dz/.10f).pow(2)*sin(phase-1.7f*dz/.10f+part*.46f)
                 vz=part*(.060f+dz*fc-dy*fs)
                 val original=ny
                 ny=ny*fc+nz*part*fs
                 nz=nz*fc-original*part*fs
+            }
+            if(part==0f && u>218f) {
+                val tip=(abs(vz)*6.6f).coerceIn(0f,1f)
+                vy+=tip*tip*.032f*stroke*sin(phase-5.85f)
             }
             if (bite>0f && u<56f && part==0f) {
                 val lower=((.021f-vy)*37f).coerceIn(0f,1f)

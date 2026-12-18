@@ -60,7 +60,10 @@ internal class Swim(size:Float){
             slopes[cursor]=prev+f*(tilt-prev)
         }
     }
+    private var tailRelax=0f
     fun spine(len:Float,curl:Float,dy:Float){
+        // While gliding to a halt let the wake drain down the spine, tail last.
+        val relax=tailRelax
         for(i in 0..256){
             // Keep the skull rigid. Progressively soften the turn down the peduncle.
             val lag=max(0f,i/256f-.23f)*len*.94f
@@ -70,8 +73,10 @@ internal class Swim(size:Float){
             val f=d-d.toInt()
             val h=if(d<0)yaw+(history[a]-yaw)*lag/max(.00001f,partial) else history[a]+f*(history[b]-history[a])
             val t=if(d<0)tilt+(slopes[a]-tilt)*lag/max(.00001f,partial) else slopes[a]+f*(slopes[b]-slopes[a])
-            spineYaw[i]=(h-yaw).coerceIn(-1.34f,1.34f)*(1-curl)
-            spineTilt[i]=-(t+dy)*(1-curl)
+            val u=i/256f
+            val follow=1f-(relax*(1.7f-.7f*u)).coerceIn(0f,.93f)
+            spineYaw[i]=(h-yaw).coerceIn(-1.34f,1.34f)*(1-curl)*follow
+            spineTilt[i]=-(t*follow+dy*(1f-u*.87f))*(1-curl)
         }
     }
     // An arc followed by its tangent reaches a stationary destination even when
@@ -128,7 +133,10 @@ internal class Swim(size:Float){
         val old=tilt
         val remaining=turn+straight
         val cruising=goal==null
-        val desired=if(cruising)pace else min(if(turn>0f) min(pace,1.56f/abs(curvature)) else pace,sqrt(1.32f*s*remaining))
+        val desired=if(cruising)pace else min(if(turn>0f) min(pace,1.32f/abs(curvature)) else pace,
+            min(sqrt(.92f*s*remaining), .041f*s+remaining*2.4f))
+        val relaxing=if(!cruising && remaining<.075f*s)1f else 0f
+        tailRelax+=(relaxing-tailRelax)*(1f-exp(-dt*(if(relaxing>0)1.28f else 1.8f)))
         speed+=(desired-speed).coerceIn(-.92f*s*dt,.64f*s*dt)
         var ds=speed*dt
         if(goal==null){
@@ -145,7 +153,7 @@ internal class Swim(size:Float){
             yaw+=ds*rate
             val a=prev+.5f*ds*rate
             x-=ds*cos(a);z+=ds*sin(a)
-            val aim=hub.y+s*(.088f*sin(travel*2.8f+.2f)+.034f*sin(clock*1.1f))
+            val aim=hub.y+s*(.109f*sin(travel*2.3f+.2f)+.043f*sin(clock*.77f))
             tilt+=((atan2(aim-y,.19f*s)).coerceIn(-.39f,.39f)-tilt)*(1f-exp(-dt*3.6f))
             y+=ds*tan(tilt)
         }else{

@@ -13,15 +13,15 @@ import androidx.compose.ui.unit.*
 import com.pico.spatial.ui.design.Text
 import kotlin.math.*
 
-private val ink=Color(0xFF10283B)
-private val aqua=Color(0xFF9FF6DF)
-private val gold=Color(0xFFFFD498)
+private val ink=Color(0xFF132E35)
+private val aqua=Color(0xFFFFDCAB)
+private val gold=Color(0xFFFFB079)
 private val mist=Color(0xFFC6DFED)
-private val iris=Color(0xFFCBC2FF)
-private val glass=Color(0xF2102B40)
-private val chip=Color(0xFF28485D)
-private val shell=RoundedCornerShape(34.dp)
-private val card=RoundedCornerShape(21.dp)
+private val iris=Color(0xFFB9DFD3)
+private val glass=Color(0xF315343B)
+private val chip=Color(0xFF31565A)
+private val shell=RoundedCornerShape(22.dp)
+private val card=RoundedCornerShape(14.dp)
 
 @Composable private fun Label(s:String,c:Color=Color.White,n:Int=20){
     Text(s,color=c,fontSize=n.sp,maxLines=1)
@@ -62,7 +62,7 @@ private val card=RoundedCornerShape(21.dp)
 }
 @Composable private fun Key(s:String,primary:Boolean=false,enabled:Boolean=true,icon:Int=-1,act:()->Unit){
     val c=when{!enabled->mist.copy(alpha=.6f);primary->ink;else->Color.White}
-    Row(Modifier.height(54.dp).clip(CircleShape).background(when{!enabled->chip.copy(alpha=.46f);primary->aqua;else->chip})
+    Row(Modifier.height(54.dp).clip(RoundedCornerShape(14.dp)).background(when{!enabled->chip.copy(alpha=.46f);primary->aqua;else->chip})
         .clickable(enabled=enabled,onClick=act).padding(horizontal=17.dp),
         horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
         if(icon>=0)Glyph(icon,c,25)
@@ -160,7 +160,7 @@ private fun status(p:Pet):String{
                     Label("  "+l.spell!!.title,aqua)
                     Key(if(l.preview)"结束预览" else "恢复房间",true){l.clearSpell();l.folded=l.page!=3}
                 }
-                nap->{Crest();Key("轻轻唤醒",true){p.touch()};Key("图鉴"){p.catalog=true}}
+                nap->{Crest();Key("轻轻唤醒",true){p.touch()};Key("图鉴"){p.library=true;p.catalog=true}}
                 l.quiet->{Key("陪伴",icon=0){l.quiet=false}}
                 p.mood==Mood.WAKE||p.mood==Mood.REST->{Crest();Label(if(p.mood==Mood.REST)"晚安，小蓝鲸  " else "伸个懒腰  ",aqua)}
                 else->{
@@ -169,8 +169,8 @@ private fun status(p:Pet):String{
                     if((p.settled && p.canTouch) || (idle && l.fast && l.g.recall && !l.touched && l.visit==null))Key("摸摸头",true,icon=0){l.head()}
                     else if(p.roamingWide) Key("过来",true,idle,5){p.action(Mood.COME)}
                     else if(l.knocking) Key("接它回来",true){l.greet()}
-                    else if(l.fast && idle && l.learn[Cue.WAVE]!=3 && !p.roamingWide)Key("教它招手",true,icon=5){l.endTrip();l.lesson=Cue.WAVE;l.page=1;l.folded=false}
-                    else if(l.fast && idle && l.g.recall && l.touched && l.g.windows==0 && l.visit==null)Key("去窗边",true,icon=2){p.windowTrip()}
+                    else if(p.guided && idle && l.learn[Cue.WAVE]!=3 && !p.roamingWide)Key("教它招手",true,icon=5){l.endTrip();l.lesson=Cue.WAVE;l.page=1;l.folded=false}
+                    else if(p.guided && idle && l.g.recall && l.touched && l.g.windows==0 && l.visit==null)Key("去窗边",true,icon=2){p.windowTrip()}
                     else if(l.learn[Cue.WAVE]==3) Key("上招两次",true,idle,5){l.signal(Cue.WAVE)}
                     else Key("过来",true,idle,5){p.action(Mood.COME)}
                     Key("喂食",enabled=idle,icon=6){p.action(Mood.EAT)}
@@ -272,7 +272,7 @@ private fun status(p:Pet):String{
     Line(16){
         Spell.entries.forEach{s->
             val ok=l.cm>=s.size&&l.power>=s.need
-            Column(Modifier.width(188.dp).clip(card).background(if(s==a)Color(0xFF2D5967) else chip)
+            Column(Modifier.width(188.dp).clip(card).background(if(s==a)Color(0xFF31585B) else chip)
                 .border(1.dp,if(s==a)aqua else Color.Transparent,card).clickable{l.spellChoice=s}.padding(13.dp),
                 verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Line(7){Glyph(3,if(ok)gold else iris,24);Label(s.title)}
@@ -304,7 +304,7 @@ private fun status(p:Pet):String{
         }
     }
     Line{
-        Key("返回图鉴",true,p.mood==Mood.ROAM){l.endTrip();p.catalog=true}
+        Key("返回图鉴",true,p.mood==Mood.ROAM){l.endTrip();p.library=true;p.catalog=true}
         Key(if(l.fast)"重玩演示" else "放生",enabled=p.mood==Mood.ROAM){p.confirm=true}
         Key("去窗边",enabled=p.mood==Mood.ROAM){p.windowTrip()}
         Label("养育位  1 / ${l.g.capacity}",mist,18)
@@ -314,9 +314,13 @@ private fun status(p:Pet):String{
     val pet=n.pet
     val l=pet.life
     Box(Modifier.size(938.dp,404.dp),contentAlignment=Alignment.TopCenter){
-        if(pet.catalog)Catalog(n) else if(l.folded)Ribbon(pet)
+        if(pet.catalog && !pet.library)Opening(n)
+        else if(pet.catalog)Catalog(n)
+        else if(pet.farewell)Afterglow(n)
+        else if(pet.guided)WalkingTour(n)
+        else if(l.folded)Ribbon(pet)
         else Row(Modifier.size(900.dp,380.dp).clip(shell)
-            .background(Brush.linearGradient(listOf(Color(0xF8184052),Color(0xFA10243B))))
+            .background(Brush.linearGradient(listOf(Color(0xFA193F45),Color(0xFA0B282F))))
             .border(1.dp,Color(0x555EBECB),shell).padding(21.dp),horizontalArrangement=Arrangement.spacedBy(23.dp)){
             Column(Modifier.width(180.dp).fillMaxHeight(),verticalArrangement=Arrangement.SpaceEvenly){
                 listOf("日常照料","口令训练","我的房间","成长神力","宠物图鉴").forEachIndexed{i,s->
@@ -357,7 +361,7 @@ private fun status(p:Pet):String{
     val l=p.life
     var species by remember {mutableIntStateOf(0)}
     Column(Modifier.size(884.dp,370.dp).clip(shell)
-        .background(Brush.linearGradient(listOf(Color(0xFF18465C),Color(0xFF0B2036))))
+        .background(Brush.linearGradient(listOf(Color(0xFF163D43),Color(0xFF0A232A))))
         .border(1.dp,Color(0x555EBECB),shell).padding(26.dp),verticalArrangement=Arrangement.SpaceBetween){
         Line{
             Crest()
