@@ -30,18 +30,18 @@ private fun beat(p:Pet):Beat{
     return when{
         l.spell!=null->Beat(7,"它把大海带回来了","坐着环顾四周，准备好再回来。","回到房间"){p.finishTour()}
         l.finish->Beat(7,"这是它送你的海","接下来是环绕海景，请坐稳。","去看海"){p.silence();l.magic(Spell.DEEP,l.cm<150 || l.power<100)}
-        l.singing && l.waiting->Beat(6,"轮到你了   ${l.beats+1} / 3","光圈亮着时，点鲸鱼或右侧回应。","回应"){p.touch()}
+        l.singing && l.waiting->Beat(6,"轮到你了   ${l.beats+1} / 3",if(l.gestureOn)"拍一次手，或点鲸鱼回应。" else "光圈亮着时，点鲸鱼或右侧回应。","回应"){p.touch()}
         l.singing->Beat(6,"听它唱完这一声","等到光圈亮起，再回应它。")
         p.mood==Mood.NAP->Beat(1,"它还在做梦","轻点睡着的小鲸，或点右侧唤醒。","轻轻唤醒"){p.touch()}
         p.mood==Mood.WAKE->Beat(1,"早安，小家伙","看，它正慢慢舒展开尾巴。")
         p.mood==Mood.EAT->Beat(2,if(p.settled)"一口吞下去了" else "它闻到了磷虾","等它吃完，我们来教它一个暗号。")
         !l.tasted && idle && l.hunger>=10->Beat(2,"第一顿早餐","放一小份磷虾，看它追过来。","投喂磷虾"){p.action(Mood.EAT)}
-        left>0 && l.responded->Beat(3,if(left==3)"它歪了歪头" else "它在等你的回应","在 ${l.window} 秒内轻抚奖励，让它记住。","奖励轻抚"){l.reward()}
-        left>0 && idle->Beat(3,"跟它约个暗号   ${4-left} / 3",
-            if(l.gestureOn)"手掌向上抬两次，或点右侧示范。" else if(left==3)"点右侧示范招手，再给它轻抚。" else "再招手一次，然后给它奖励。","上招两次"){
-            l.endTrip();l.lesson=Cue.WAVE;l.signal(Cue.WAVE);l.folded=true
+        left>0 && l.responded->Beat(3,if(left==3)"它歪了歪头" else "它在等你的回应","还剩 ${l.window} 秒，点一下奖励轻抚。","奖励轻抚"){l.reward()}
+        left>0 && idle->Beat(3,if(l.window<=0 && l.hint.startsWith("再示范"))"没关系，再来一次" else "跟它约个暗号   ${4-left} / 3",
+            if(l.gestureOn)"跟着小窗抬手两次，也可以点右侧。" else if(left==3)"点右侧示范招手，再给它轻抚。" else "再招手一次，然后给它奖励。","上招两次"){
+            p.wave()
         }
-        !l.g.recall && idle->Beat(3,"这回，先别给奖励","做同样的动作，看看它还认不认得。","上招两次"){l.signal(Cue.WAVE)}
+        !l.g.recall && idle->Beat(3,"这回，先别给奖励","做同样的动作，看看它还认不认得。","上招两次"){p.wave()}
         !l.g.recall->Beat(3,"它听懂了","不用食物，它也会朝你游来。")
         !l.touched && p.canTouch->Beat(4,if(l.hint=="再摸一下")"再摸一下" else "它在等你摸摸头","连点两次鲸鱼或右侧按钮，间隔半秒。","摸摸头"){p.touch()}
         l.knocking->Beat(5,"听，有人在敲窗","点舷窗上方的「接它回家」，或点右侧。","接它回来"){l.greet()}
@@ -92,28 +92,11 @@ private fun beat(p:Pet):Beat{
     }
 }
 
-@Composable internal fun Opening(n:Nursery){
-    val p=n.pet
-    Column(Modifier.fillMaxWidth().padding(top=14.dp),horizontalAlignment=Alignment.CenterHorizontally,
-        verticalArrangement=Arrangement.spacedBy(15.dp)){
-        Words("在你的房间里，养一头蓝鲸。",34,parchment)
-        Words("约两分钟   /   坐姿体验   /   可全程点选",21,Color(0xFFC8E4E9))
-        Command("开始初遇",true){p.begin()}
-        Link("查看图鉴与日常养成",parchment){p.library=true}
-    }
-}
-@Composable internal fun Masthead(){
-    Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-        Words("什 么 都 能 养",58,parchment)
-        Spacer(Modifier.height(12.dp))
-        Words("A N Y T H I N G    P E T S",19,Color(0xFFACE3DE))
-    }
-}
-
 @Composable internal fun WalkingTour(n:Nursery){
     val p=n.pet
     val l=p.life
     val b=beat(p)
+    val time=drawTime(l)
     Column(Modifier.width(854.dp).padding(top=49.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(parchment).padding(29.dp,21.dp),
             verticalArrangement=Arrangement.spacedBy(13.dp)){
@@ -130,7 +113,7 @@ private fun beat(p:Pet):Beat{
                 if(b.verb.isNotEmpty())Command(b.verb,act=b.run)
                 else Canvas(Modifier.width(114.dp).height(48.dp)){
                     for(i in 0..12){
-                        val a=(.15f+.7f*abs(sin(i*.58f)))*size.height*.5f
+                        val a=(.15f+.7f*abs(sin(i*.58f-time.value*3.8f)))*size.height*.5f
                         drawLine(ochre,Offset(i*size.width/14,size.height/2-a),Offset(i*size.width/14,size.height/2+a),4.dp.toPx(),StrokeCap.Round)
                     }
                 }
@@ -138,7 +121,7 @@ private fun beat(p:Pet):Beat{
         }
         Spacer(Modifier.height(10.dp))
         if(l.spell==null)Row(Modifier.clip(edge).background(nightInk.copy(alpha=.90f)),verticalAlignment=Alignment.CenterVertically){
-            if(b.no==3)Link(if(l.gestureOn)"手势已开" else if(l.access.isEmpty())"开启手势" else "等待授权",parchment){if(l.access.isEmpty())l.access="hand"}
+            if(p.teachingWave)Link(if(l.gestureOn)"关闭手势" else if(l.access.isEmpty())"开启手势" else "等待授权",parchment){if(l.access.isEmpty())l.access="hand"}
             Link("自由陪伴",parchment){p.finishTour()}
         }
     }
@@ -157,6 +140,42 @@ private fun beat(p:Pet):Beat{
             Link(if(p.confirm)"确认重玩演示" else "下一位体验",ochre){
                 if(p.confirm)n.choose(true,true) else p.confirm=true
             }
+        }
+    }
+}
+
+// Use scene time, so the two beats slow down with the animal on low frame rates.
+// Read state only during drawing. The surrounding buttons keep stable hit areas.
+@Composable private fun drawTime(l:Life):State<Float>{
+    val time=remember(l){mutableStateOf(l.current)}
+    LaunchedEffect(l){
+        while(true){time.value=l.current;kotlinx.coroutines.delay(40)}
+    }
+    return time
+}
+@Composable internal fun WaveLesson(l:Life){
+    val time=drawTime(l)
+    val start=remember(l){l.current}
+    Row(Modifier.height(61.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+        Canvas(Modifier.size(74.dp,61.dp)){
+            val u=size.height/64f
+            val beat=((time.value-start)%2.25f)/.78f
+            val lift=if(beat>=2f)0f else .5f-.5f*cos(6.283185f*beat)
+            val y=(19f-17f*lift)*u
+            val cream=Color(0xFFFFDCAB)
+            fun line(x:Float,a:Float,z:Float,b:Float)=drawLine(cream,Offset(x*u,a*u+y),Offset(z*u,b*u+y),5*u,StrokeCap.Round)
+            for(i in 0..3)line(18f+i*6,25f,18f+i*6,7f+abs(i-1)*4)
+            line(18f,31f,8f,21f)
+            drawRoundRect(cream,Offset(15f*u,y+19*u),androidx.compose.ui.geometry.Size(24*u,21*u),androidx.compose.ui.geometry.CornerRadius(9*u))
+            for(i in 0..1){
+                val c=if(beat>i+.35f)cream else Color(0xFF719694)
+                val a=(39f-i*15f)*u
+                for(k in listOf(-1,1))drawLine(c,Offset((56+8*k)*u,a),Offset(56*u,a-7*u),3.6f*u,StrokeCap.Round)
+            }
+        }
+        Column{
+            Words(if(l.learn[Cue.WAVE]==3)"这次它会来吗？" else "手掌向上抬两次",21,parchment)
+            Words(if(!l.gestureOn)"点下方按钮示范" else if(l.handStatus.contains("等待"))"让手掌进入视野" else "抬起，放下，再抬起",17,Color(0xFFBCE3D8))
         }
     }
 }

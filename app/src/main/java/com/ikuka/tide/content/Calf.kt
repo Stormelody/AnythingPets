@@ -9,7 +9,7 @@ import java.nio.ByteOrder
 import kotlin.math.*
 
 /** Arc-length spine skinning. Reuse the same index and UV layout through growth. */
-internal class Calf(context: Context) {
+internal class Calf(context: Context, meshName:String="juvenile") {
     private val source: FloatArray
     private val target: FloatArray
     private val spine = FloatArray(257 * 12)
@@ -48,7 +48,7 @@ internal class Calf(context: Context) {
         check(raw.populateIndicesBuffer(object : RawMeshBufferWriter {
             override fun write(buffer:ByteBuffer):Boolean {buffer.put(indices);return true}
         }))
-        mesh=MeshResource.createWithRawMesh(raw,"juvenile")
+        mesh=MeshResource.createWithRawMesh(raw,meshName)
         val skin=PhysicallyBasedMaterial.create(BlendingMode.OPAQUE)
         skin.setBaseColorTexture(TextureResource.load("calf.png",LoadType.FROM_ASSETS))
         skin.setRoughness(.55f)
@@ -57,11 +57,11 @@ internal class Calf(context: Context) {
         entity=ModelEntity(mesh,skin)
         entity.setName("Blue Whale")
     }
-    fun move(phase:Float, curl:Float, eye:Float, stroke:Float, bite:Float=0f, bank:Float=0f,swim:Swim?=null,lean:Float=0f) {
-        deform(phase,curl,eye,stroke,bite,bank,swim,lean)
+    fun move(phase:Float, curl:Float, eye:Float, stroke:Float, bite:Float=0f, bank:Float=0f,swim:Swim?=null,lean:Float=0f,ex:Expression?=null) {
+        deform(phase,curl,eye,stroke,bite,bank,swim,lean,ex)
         mesh.updateRawMeshVertexBuffer(0,writeVertices)
     }
-    private fun deform(phase:Float,curl:Float,eye:Float,stroke:Float,bite:Float=0f,bank:Float=0f,swim:Swim?=null,lean:Float=0f){
+    private fun deform(phase:Float,curl:Float,eye:Float,stroke:Float,bite:Float=0f,bank:Float=0f,swim:Swim?=null,lean:Float=0f,ex:Expression?=null){
         var z=0f
         var x=-.5f
         var y=.11f*curl
@@ -79,7 +79,8 @@ internal class Calf(context: Context) {
             val h=(swim?.spineYaw?.get(i)?:0f)+.078f*u*u*sin(phase*.48f-3.2f*u)
             val ch=cos(h)
             val sh=sin(h)
-            val roll=lean*(1f-.48f*u)+.079f*sin(phase*.54f-2.9f*u)
+            val roll=lean*(1f-.48f*u)+.079f*sin(phase*.54f-2.9f*u)+
+                (ex?.bank?:0f)*(1f-.66f*u*u)+(ex?.spiral?:0f)+(ex?.lag?:0f)*u
             val cr=cos(roll)
             val sr=sin(roll)
             val k=i*12
@@ -100,7 +101,13 @@ internal class Calf(context: Context) {
             y+=s/256f
             z-=sh*c/256f
         }
-        val flap=.27f*sin(phase+.6f)*stroke+.57f*curl+.125f*cos(phase*.43f)+.08f
+        // Keep the shoulder at the path anchor. Nodding and looking now move
+        // the snout in space instead of leaving it fixed and swinging the tail.
+        val weight=if(swim==null)0f else 1f-curl
+        val px=weight*(-.23046875f-spine[69*12])
+        val py=-weight*spine[69*12+1]
+        val pz=-weight*spine[69*12+2]
+        val flap=.41f*sin(phase+.6f)*stroke+.62f*curl+.165f*cos(phase*.43f)-.29f+(ex?.fan?:0f)
         val lx=cos(flap+bank)
         val ly=sin(flap+bank)
         val rx=cos(flap-bank)
@@ -125,8 +132,8 @@ internal class Calf(context: Context) {
                 val fc=if(part>0) lx else rx
                 val fs=if(part>0) ly else ry
                 val dy=vy+.037f
-                val dz=vz*part-.060f
-                vy=-.037f+dy*fc+dz*fs+.012f*(dz/.10f).pow(2)*sin(phase-1.7f*dz/.10f+part*.46f)
+                val dz=(vz*part-.060f)*1.22f
+                vy=-.037f+dy*fc+dz*fs+.016f*(dz/.10f).pow(2)*sin(phase-1.7f*dz/.10f+part*.46f)
                 vz=part*(.060f+dz*fc-dy*fs)
                 val original=ny
                 ny=ny*fc+nz*part*fs
@@ -140,8 +147,10 @@ internal class Calf(context: Context) {
                 val lower=((.021f-vy)*37f).coerceIn(0f,1f)
                 vy-=bite*lower*.036f*(1f-u/56f)
             }
-            for(axis in k..k+2)
-                target[j++]=spine[axis]+spine[axis+3]*(f/256f)+spine[axis+6]*vy+spine[axis+9]*vz
+            val delta=f/256f
+            target[j++]=px+spine[k]+spine[k+3]*delta+spine[k+6]*vy+spine[k+9]*vz
+            target[j++]=py+spine[k+1]+spine[k+4]*delta+spine[k+7]*vy+spine[k+10]*vz
+            target[j++]=pz+spine[k+2]+spine[k+5]*delta+spine[k+8]*vy+spine[k+11]*vz
             for(axis in k..k+2)
                 target[j++]=spine[axis+3]*nx+spine[axis+6]*ny+spine[axis+9]*nz
             target[j++]=source[i+6]

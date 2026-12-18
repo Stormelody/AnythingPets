@@ -31,6 +31,7 @@ internal class Ocean(private val world:Entity) {
     private var gate:Point?=null
     private var mode:Spell?=null
     private var last=-1f
+    private var opened=0f
     private val tails=mutableListOf<TransformComponent>()
     private val silver=UnlitMaterial.create(BlendingMode.OPAQUE).apply{setBaseColor(Color4(.57f,.9f,1f,1f))}
     private val blue=PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply{setBaseColor(Color4(.055f,.23f,.33f,1f))}
@@ -199,6 +200,7 @@ internal class Ocean(private val world:Entity) {
         val deep=s==Spell.DEEP
         val m=if(l.preview || deep)null else l.marks[s.target]
         if(mode!=s || t<last || (journey && gate!=m)){
+            opened=t
             gate=m
             facing=if(m==null)pet.faceYaw else atan2(m.x-pet.view.x,pet.view.z-m.z)
             center=if(deep)pet.view else if(m==null)pet.ahead(if(pool)1.85f else if(deep)2.55f else 2.15f,if(pool)-.48f else .04f)
@@ -215,7 +217,7 @@ internal class Ocean(private val world:Entity) {
             surface(t,s);mesh.updateRawMeshVertexBuffer(0,writer);last=t
         }
         val width=when(s){Spell.POOL->m?.width?:1.29f; Spell.SEA->m?.width?:1.92f; Spell.DEEP->9.4f}
-        val fade=min(1f,min(.02f+1.3f*t,if(l.preview)max(.02f,(12f-t)*1.6f) else 1f))
+        val fade=min(1f,min(.02f+1.3f*(t-opened),if(l.preview)max(.02f,(12f-t)*1.6f) else 1f))
         val scale=if(deep)width else width*fade*fade*(3f-2f*fade)
         pose.scaleVector=Vector3(scale,scale,scale)
         pose.position=Vector3(center.x,center.y,center.z)
@@ -224,7 +226,7 @@ internal class Ocean(private val world:Entity) {
             val x=.338f*sin(a)
             val y=.115f*sin(2.2f*a+i*1.5f)+.016f*sin(i+t*3f)
             val z=.06f+.026f*cos(a)+(if(deep) .19f else 0f)
-            val size=.013f+.003f*cos(i*1.4f)
+            val size=(.013f+.003f*cos(i*1.4f))*(if(deep)fade else 1f)
             tails[i].eulerAngles=EulerAngles(0f,28f*sin(t*8f+i),0f)
             tr.position=if(deep)Vector3(x*.78f,y*.8f,-.30f+.036f*cos(a)) else if(pool)Vector3(x,.035f,y*2.3f) else Vector3(x,y,z)
             tr.scaleVector=Vector3(size,size*.35f,size*.22f)

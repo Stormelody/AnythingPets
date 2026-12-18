@@ -61,7 +61,7 @@ internal class Swim(size:Float){
         }
     }
     private var tailRelax=0f
-    fun spine(len:Float,curl:Float,dy:Float){
+    fun spine(len:Float,curl:Float,dy:Float,look:Float=0f){
         // While gliding to a halt let the wake drain down the spine, tail last.
         val relax=tailRelax
         for(i in 0..256){
@@ -75,7 +75,7 @@ internal class Swim(size:Float){
             val t=if(d<0)tilt+(slopes[a]-tilt)*lag/max(.00001f,partial) else slopes[a]+f*(slopes[b]-slopes[a])
             val u=i/256f
             val follow=1f-(relax*(1.7f-.7f*u)).coerceIn(0f,.93f)
-            spineYaw[i]=(h-yaw).coerceIn(-1.34f,1.34f)*(1-curl)*follow
+            spineYaw[i]=(h-yaw).coerceIn(-1.34f,1.34f)*(1-curl)*follow+look*(1f-u)*(1f-1.5f*u)
             spineTilt[i]=-(t*follow+dy*(1f-u*.87f))*(1-curl)
         }
     }
@@ -134,7 +134,7 @@ internal class Swim(size:Float){
         val remaining=turn+straight
         val cruising=goal==null
         val desired=if(cruising)pace else min(if(turn>0f) min(pace,1.32f/abs(curvature)) else pace,
-            min(sqrt(.92f*s*remaining), .041f*s+remaining*2.4f))
+            min(sqrt(.85f*s*remaining), .009f*s+remaining*2.95f))
         val relaxing=if(!cruising && remaining<.075f*s)1f else 0f
         tailRelax+=(relaxing-tailRelax)*(1f-exp(-dt*(if(relaxing>0)1.28f else 1.8f)))
         speed+=(desired-speed).coerceIn(-.92f*s*dt,.64f*s*dt)

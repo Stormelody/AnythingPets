@@ -1,0 +1,179 @@
+package com.ikuka.tide.content
+
+import kotlin.math.*
+
+/** Additive movement in the animal's coordinate system. The swimming path,
+ * transient gesture, and delayed fin/tail response run on separate clocks. */
+internal enum class Act(val duration:Float){
+    FLOAT(4.8f), SOUND(4.35f), SURFACE(3.8f), BANK(4.3f), COAST(4.8f),
+    LISTEN(2.25f), CHECK(2.2f), RECOGNISE(2f), THANK(1.8f), SALUTE(2.1f),
+    SPIRAL(2.65f), BRAKE(2.3f), TURN_CHEEK(2.7f), PRESENT(2.5f),
+    LEAN(2.1f), RUB(2.25f), ROLL_OVER(2.6f), GULP(1.35f), SCOOP(1.5f),
+    LOW(1.6f), HIGH(1.55f), TRILL(1.8f), LEAVE(1.9f), STRETCH(2.65f), PEEK(2.1f)
+}
+private fun smooth(x:Float)=x.coerceIn(0f,1f).let{it*it*(3f-2f*it)}
+private fun bell(x:Float,mean:Float,width:Float):Float {
+    val a=(x-mean)/width
+    return exp(-a*a)
+}
+// Closed-form critically damped spring, stable even on a long render frame.
+private class Follower(private val w:Float){
+    var x=0f
+    private var v=0f
+    fun step(target:Float,dt:Float):Float{
+        val e=exp(-w*dt)
+        val d=x-target
+        val t=(v+w*d)*dt
+        x=target+(d+t)*e
+        v=(v-w*t)*e
+        return x
+    }
+}
+internal class Expression {
+    var act=Act.FLOAT
+        private set
+    private var elapsed=0f
+    private var spin=4f
+    private var spinDir=1f
+    private var side=1f
+    private var route=0
+    private var contact=0
+    private var arrivals=0
+    private var feeding=0
+    private var contactOffset=0
+    private var arrivalOffset=0
+    private var wasTouching=false
+    private var wasStill=false
+    private var wasSea=false
+    private var wasAtWindow=false
+    private var wasWaiting=false
+    private var previous=Mood.NAP
+    private var oldTraining=-1
+    private var wasResponding=false
+    private var t=0f
+    private val rise=Follower(13f)
+    private val drift=Follower(10f)
+    private val surge=Follower(14f)
+    private val pitch=Follower(16f)
+    private val turn=Follower(12f)
+    private val roll=Follower(11f)
+    private val fins=Follower(10f)
+    private val push=Follower(12f)
+    private val look=Follower(18f)
+    var lift=0f;var front=0f;var lateral=0f
+    var nod=0f;var bend=0f;var bank=0f;var fan=0f;var kick=0f
+    var closed=0f;var mouth=0f;var spiral=0f;var lag=0f
+    val cruiseSpeed get()=when(act){
+        Act.SOUND->1.28f;Act.COAST->.64f;Act.LEAVE->1.34f
+        Act.LISTEN,Act.CHECK,Act.RECOGNISE->.40f
+        Act.SPIRAL->1.18f;else->1f
+    }
+    private fun begin(next:Act){
+        act=next;elapsed=0f
+        if(next==Act.SPIRAL && spin>2.7f){spin=0f;spinDir=side}
+    }
+    fun step(p:Pet,dt:Float){
+        val l=p.life
+        val training=l.learn.values.sum()
+        val pat=l.patTime>0f
+        val resting=p.swim.arrived
+        val eating=p.mood==Mood.EAT
+        val learning=l.lesson!=null
+        val sea=l.spell==Spell.DEEP
+        val window=l.knocking
+        val moving=p.mood==Mood.ROAM
+        val facing=cos(p.swim.yaw+p.faceYaw)
+        if(abs(facing)>.25f && elapsed>.4f && !pat)side=if(facing>0)1f else -1f
+        val friendly=l.g.bond>=31 || l.g.style>=4
+        when{
+            p.mood==Mood.WAKE && previous!=Mood.WAKE ->begin(Act.STRETCH)
+            pat && !wasTouching->{
+                if(contact==0)contactOffset=if(friendly)1 else 0
+                val pick=when((contact++ + contactOffset)%3){
+                    0->Act.LEAN;1->Act.RUB;else->Act.ROLL_OVER
+                }
+                begin(pick)
+            }
+            l.responded && !wasResponding ->begin(when(l.lesson?.let { l.learn[it] }?:0){
+                0->Act.LISTEN;1->Act.CHECK;else->Act.RECOGNISE
+            })
+            training>oldTraining && oldTraining>=0 ->begin(when(training%3){
+                1->Act.THANK;2->Act.SALUTE;else->Act.SPIRAL
+            })
+            sea && !wasSea->begin(Act.SPIRAL)
+            window && !wasAtWindow->begin(Act.PEEK)
+            l.waiting && !wasWaiting->begin(when(l.beats){0->Act.LOW;1->Act.HIGH;else->Act.TRILL})
+            resting && !wasStill && eating->begin(if(feeding++%2==0)Act.GULP else Act.SCOOP)
+            resting && !wasStill && p.mood==Mood.COME->{
+                if(arrivals==0)arrivalOffset=if(friendly)1 else 0
+                val pick=when((arrivals++ + arrivalOffset)%3){
+                    0->Act.BRAKE;1->Act.TURN_CHEEK;else->Act.PRESENT
+                }
+                begin(pick)
+            }
+            moving && previous!=Mood.ROAM && previous!=Mood.WAKE && !pat->begin(Act.LEAVE)
+            moving && !learning && !window && !pat && elapsed>act.duration->{
+                val sequence=if(sea)deep else if(friendly)close else wild
+                var pick=sequence[route++%sequence.size]
+                if(pick==act)pick=sequence[route++%sequence.size]
+                begin(pick)
+            }
+        }
+        wasTouching=pat;wasStill=resting && !moving;previous=p.mood;oldTraining=training
+        wasAtWindow=window;wasResponding=l.responded;wasWaiting=l.waiting;wasSea=sea
+        elapsed+=dt;t+=dt;spin+=dt
+        val u=(elapsed/act.duration).coerceAtMost(1f)
+        val a=sin(PI.toFloat()*u).coerceAtLeast(0f)
+        val b=sin(2f*PI.toFloat()*u)*a
+        val e=bell(u,.29f,.15f)
+        val f=bell(u,.67f,.19f)
+        val v=a*a
+        var y=0f;var x=0f;var forward=0f;var chin=0f;var yaw=0f
+        var shoulder=0f;var flap=0f;var stroke=0f;var lid=0f
+        mouth=0f
+        when(act){
+            Act.FLOAT->{y=.048f*a;chin=.13f*b;shoulder=.17f*b}
+            Act.SOUND->{y=-.116f*v;chin=-.36f*b;flap=.38f*a;stroke=.58f*e}
+            Act.SURFACE->{y=.114f*v;chin=.39f*b;stroke=.48f*e;flap=-.49f*f}
+            Act.BANK->{shoulder=.88f*a;yaw=.29f*b;flap=-.40f*a;stroke=.34f*f}
+            Act.COAST->{y=.063f*b;stroke=-.45f*a;flap=.42f*a;lid=.6f*f}
+            Act.LISTEN->{chin=.42f*e-.15f*f;shoulder=.60f*f;y=.054f*a;yaw=.34f*f;flap=-.56f*e}
+            Act.CHECK->{yaw=.55f*b;shoulder=.51f*b;y=.050f*b;flap=.44f*f;lid=.82f*e}
+            Act.RECOGNISE->{chin=.38f*b;forward=.071f*v;y=.052f*v;stroke=.64f*e;flap=-.42f*f}
+            Act.THANK->{chin=-.34f*b;y=-.050f*b;lid=.95f*v;stroke=.52f*f}
+            Act.SALUTE->{shoulder=-.90f*v;flap=.80f*e-.57f*f;chin=.30f*a;y=.073f*v}
+            Act.SPIRAL->{y=.102f*v;chin=.34f*b;stroke=.55f*e;flap=-.43f*v}
+            Act.BRAKE->{forward=.065f*e-.014f*f;chin=.26f*b;y=.047f*v;flap=-.72f*e;stroke=-.28f*f}
+            Act.TURN_CHEEK->{yaw=.46f*a;shoulder=-.57f*v;x=.061f*b;y=.06f*v;chin=.22f*b;flap=-.66f*f}
+            Act.PRESENT->{y=.089f*v;chin=.34f*a;forward=.063f*v;flap=-.71f*a;shoulder=.36f*b}
+            Act.LEAN->{forward=.085f*a;chin=.38f*v;shoulder=.74f*v;y=.083f*v;lid=a;flap=-.62f*f}
+            Act.RUB->{x=.079f*b;forward=.065f*a;y=.073f*v;yaw=.46f*b;shoulder=-.64f*b;chin=.27f*a;lid=a;flap=-.43f*a}
+            Act.ROLL_OVER->{shoulder=1.54f*v;y=.071f*a;chin=.27f*b;stroke=.64f*f;lid=.94f*v;flap=.51f*v}
+            Act.GULP->{chin=-.27f*b;forward=.047f*e;y=.031f*f;lid=.83f*e;mouth=.75f*e;flap=-.55f*e}
+            Act.SCOOP->{chin=.34f*b;y=.062f*b;mouth=.87f*e;shoulder=.57f*v;flap=.28f*b}
+            Act.LOW->{chin=-.32f*b;y=-.052f*v;flap=.27f*a;mouth=.65f*a}
+            Act.HIGH->{chin=.43f*v;y=.095f*a;flap=-.70f*v;mouth=.84f*a}
+            Act.TRILL->{chin=.23f*sin(u*15f)*a;y=.061f*v;shoulder=.57f*b;flap=.56f*b;mouth=.62f*v}
+            Act.LEAVE->{chin=-.31f*b;y=-.054f*v;shoulder=.54f*a;stroke=.79f*e;flap=.47f*f}
+            Act.STRETCH->{y=.042f*v;chin=.33f*f;flap=-.72f*f;mouth=.50f*f;stroke=.53f*f}
+            Act.PEEK->{yaw=.31f*b;chin=.36f*e;forward=.064f*e;flap=-.62f*e}
+        }
+        val hold=if(resting && !eating)1f else 0f
+        val awake=if(p.mood==Mood.NAP || p.mood==Mood.REST)0f else 1f
+        lift=rise.step((y+hold*.026f*sin(2.28f*t))*awake,dt)
+        lateral=drift.step(x*side*awake,dt)
+        front=surge.step((forward+hold*.019f*cos(t*1.61f))*awake,dt)
+        nod=pitch.step((chin+hold*.11f*sin(t*2.15f))*awake,dt)
+        bend=turn.step((yaw*side+hold*.115f*sin(t*1.9f))*awake,dt)
+        bank=roll.step(shoulder*side*awake,dt)
+        fan=fins.step(flap*awake,dt)
+        kick=push.step(stroke*awake,dt)
+        closed=look.step(lid*awake,dt)
+        spiral=6.2831853f*spinDir*smooth(spin/2.18f)
+        lag=6.2831853f*spinDir*smooth((spin-.44f)/2.18f)-spiral
+        if(spin>2.63f){spiral=0f;lag=0f}
+    }
+    private val close=arrayOf(Act.SURFACE,Act.COAST,Act.BANK,Act.FLOAT,Act.SOUND)
+    private val wild=arrayOf(Act.SOUND,Act.BANK,Act.SURFACE,Act.COAST)
+    private val deep=arrayOf(Act.SURFACE,Act.BANK,Act.SOUND,Act.SPIRAL,Act.COAST)
+}

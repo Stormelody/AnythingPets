@@ -1,12 +1,12 @@
 # 什么都能养 · Anything Pets
 
-在家里养一头蓝鲸。它最初只有 30 厘米长，不懂你为什么招手。等你们有了自己的暗号，连窗边一声轻响也成了请你接它回家的信号。
+在房间里，什么都能养。打开生物图鉴，选一只伙伴。你教会它一个暗号，它就有办法改变你的房间。首位伙伴是一头只有 30 厘米的幼鲸。
 
-Android 原生空间应用 · PICO OS 6 · PICO Spatial SDK 6.3.4 · Kotlin 2.1.20 · 1.4 (5)
+Android 原生空间应用 · PICO OS 6 · PICO Spatial SDK 6.3.4 · Kotlin 2.1.20 · 1.5 (6)
 
 ## 第一次见面
 
-面向开阔方向坐好。全程可以点选，核心体验不依赖扫描、手势授权、实体窗户或账号。点「开始初遇」进入独立加速演示。想按真实日历陪伴它，选下方的「查看图鉴与日常养成」。两个存档分别保存。
+面向开阔方向坐好。全程可以点选，核心体验不依赖扫描、手势授权、实体窗户或账号。初次打开先看图鉴。金边亮色的蓝鲸已开放，另外 15 种可翻看天赋预告。选「初遇演示」或「日常养成」，点「领养蓝鲸」。房间出现后可重置一次初始状态，然后点「确认领养」。两个存档分别保存，重启可续玩。
 
 1. 轻触幼鲸或按「轻轻唤醒」，等它舒展开，投喂一份磷虾。
 2. 示范「上招两次」，看它如何回应。8 秒内点「奖励轻抚」或右上方记忆窗里的奖励。配对三次再招手，这次不用拿食物，它也会游过来。
@@ -38,11 +38,13 @@ adb shell am start -W -n com.ikuka.anythingpets/com.ikuka.tide.platform.LaunchAc
 
 ## 改造与测试
 
-在 app/src/main/java/com/ikuka/tide/content 下，Growth.kt 定义单次互动的奖励和照料日，Life.kt 管理配对、习性和存档，Pet.kt 控制意图与声音，Swim.kt 和 Calf.kt 负责三维转弯、脊线与鳍的运动。Inputs.kt 处理空间输入，HomeStage.kt 连接场景与多个 AttachmentPanel，Guide.kt 依据行为结果推进七步初遇，Panel.kt 定义日常交互，Ocean.kt 生成海景。多面板在一个 Mixed Stage 内协作，不涉及其他应用的窗口。
+在 app/src/main/java/com/ikuka/tide/content 下，Growth.kt 定义单次互动的奖励和照料日，Life.kt 管理配对、习性和存档，Pet.kt 控制意图与声音，Swim.kt 和 Calf.kt 负责三维转弯、脊线与鳍的运动。Inputs.kt 处理空间输入，HomeStage.kt 连接场景与多个 AttachmentPanel，Atlas.kt 负责图鉴与领养，Guide.kt 依据行为结果推进七步初遇，Panel.kt 定义日常交互，Ocean.kt 生成海景。多面板在一个 Mixed Stage 内协作，不涉及其他应用的窗口。
+
+Expression.kt 针对连续招手、奖励、靠近、抚摸、进食、敲窗和歌声选择全身动作。游动路线与表情分开计算，胸鳍、尾鳍和躯干各自有延迟。三声合唱可见下沉、抬头和颤音三种身体反应。
 
 修改 CareKind 可调平衡，修改 Swim.step 可替换运动策略。tools/calf.py 和 tools/launcher.py 依赖 Python、NumPy、Pillow，预生成资源已经包含在工程中。重新生成后请复核资源与应用内显示。
 
-构建后执行下列命令验证 36 轮交互流程、216 组轨迹与成长和存档边界。JVM 测试用内存存储与音频替身，不会连接头显。
+构建后执行下列命令验证 36 轮交互流程、216 组轨迹、连续回应差异、成长和存档边界。JVM 测试用内存存储与音频替身，不会连接头显。
 
 ```sh
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"

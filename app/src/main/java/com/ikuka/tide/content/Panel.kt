@@ -160,7 +160,7 @@ private fun status(p:Pet):String{
                     Label("  "+l.spell!!.title,aqua)
                     Key(if(l.preview)"结束预览" else "恢复房间",true){l.clearSpell();l.folded=l.page!=3}
                 }
-                nap->{Crest();Key("轻轻唤醒",true){p.touch()};Key("图鉴"){p.library=true;p.catalog=true}}
+                nap->{Crest();Key("轻轻唤醒",true){p.touch()};Key("图鉴"){p.catalog=true}}
                 l.quiet->{Key("陪伴",icon=0){l.quiet=false}}
                 p.mood==Mood.WAKE||p.mood==Mood.REST->{Crest();Label(if(p.mood==Mood.REST)"晚安，小蓝鲸  " else "伸个懒腰  ",aqua)}
                 else->{
@@ -304,7 +304,7 @@ private fun status(p:Pet):String{
         }
     }
     Line{
-        Key("返回图鉴",true,p.mood==Mood.ROAM){l.endTrip();p.library=true;p.catalog=true}
+        Key("返回图鉴",true,p.mood==Mood.ROAM){l.endTrip();p.catalog=true}
         Key(if(l.fast)"重玩演示" else "放生",enabled=p.mood==Mood.ROAM){p.confirm=true}
         Key("去窗边",enabled=p.mood==Mood.ROAM){p.windowTrip()}
         Label("养育位  1 / ${l.g.capacity}",mist,18)
@@ -314,8 +314,8 @@ private fun status(p:Pet):String{
     val pet=n.pet
     val l=pet.life
     Box(Modifier.size(938.dp,404.dp),contentAlignment=Alignment.TopCenter){
-        if(pet.catalog && !pet.library)Opening(n)
-        else if(pet.catalog)Catalog(n)
+        if(pet.catalog)Spacer(Modifier.size(1.dp))
+        else if(!l.admitted)Birth(n)
         else if(pet.farewell)Afterglow(n)
         else if(pet.guided)WalkingTour(n)
         else if(l.folded)Ribbon(pet)
@@ -356,43 +356,6 @@ private fun status(p:Pet):String{
     }
 }
 
-@Composable private fun Catalog(n:Nursery){
-    val p=n.pet
-    val l=p.life
-    var species by remember {mutableIntStateOf(0)}
-    Column(Modifier.size(884.dp,370.dp).clip(shell)
-        .background(Brush.linearGradient(listOf(Color(0xFF163D43),Color(0xFF0A232A))))
-        .border(1.dp,Color(0x555EBECB),shell).padding(26.dp),verticalArrangement=Arrangement.SpaceBetween){
-        Line{
-            Crest()
-            Column{Label("什么都能养",Color.White,28);Label("A N Y T H I N G    P E T S",aqua,15)}
-            Spacer(Modifier.weight(1f))
-            Key("评审演示",l.fast){n.choose(true);species=0}
-            Key("日常养成",!l.fast){n.choose(false);species=0}
-        }
-        Line{
-            listOf("海洋  ·  蓝鲸","原野  ·  狐狸","极地  ·  企鹅","神话  ·  中国龙").forEachIndexed{i,title->
-                Key(title,i==species){species=i}
-            }
-        }
-        if(species==0){
-            Line{
-                Label("小蓝鲸   ${l.cm} cm",Color.White,24)
-                Spacer(Modifier.weight(1f))
-                Label("智力 ${l.g.brain}     亲密 ${l.g.bond}     健康 ${l.g.hp}     心情 ${l.happy}",aqua,20)
-            }
-            Line{
-                Label(if(l.fast)"独立加速存档   ·   教它招手，接它回家，一起看海" else "陪它长到 1.5 米   ·   预计 14 至 30 个照料日",mist,18)
-                Spacer(Modifier.weight(1f))
-                if(!l.admitted) Key(if(l.rolled)"已换过" else "重抽一次",enabled=!l.rolled){l.reroll()}
-                Key(if(l.admitted)"继续陪伴" else "领养蓝鲸",true){p.begin()}
-            }
-        }else{
-            Label(listOf("","狐狸  ·  在草叶间藏起它的小秘密","企鹅  ·  让地板结起一层薄冰","中国龙  ·  把云雾带进你的房间")[species],Color.White,23)
-            Line{Label("待解锁    ·    本次开放蓝鲸",gold);Spacer(Modifier.weight(1f));Key("回到蓝鲸",true){species=0}}
-        }
-    }
-}
 @Composable internal fun TideBell(p:Pet){
     val l=p.life
     Box(Modifier.size(360.dp,150.dp),contentAlignment=Alignment.Center){
@@ -408,7 +371,7 @@ private fun status(p:Pet):String{
 @Composable internal fun EchoWindow(p:Pet){
     val l=p.life
     Box(Modifier.size(320.dp,152.dp),contentAlignment=Alignment.Center){
-        val cue=l.lesson
+        val cue=l.lesson?:if(p.teachingWave)Cue.WAVE else null
         if(cue!=null)Column(Modifier.clip(card).background(glass)
             .border(1.dp,if(l.responded)gold else aqua,card).padding(15.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -419,6 +382,7 @@ private fun status(p:Pet):String{
                 Trail(l.learn[cue]?:0)
             }
             if(l.responded)Key("给它奖励  ·  ${l.window} 秒",true){l.reward()}
+            else if(p.teachingWave)WaveLesson(l)
             else Label(when(l.learn[cue]){
                 0->"这个动作是什么意思？"
                 1->"我好像见过这个动作"

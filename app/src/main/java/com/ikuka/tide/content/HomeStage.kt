@@ -40,13 +40,14 @@ fun HomeStage(){
         detectSpatialTapGesture(ctx,TargetEntity.any { it.getName()=="Blue Whale" }) { nursery.pet.touch() }
     },attachments={
         AttachmentPanel("menu"){ Dashboard(nursery) }
-        AttachmentPanel("title"){ Box(Modifier.size(780.dp,189.dp)){Masthead()} }
+        AttachmentPanel("title"){ FieldGuide(nursery) }
         AttachmentPanel("echo"){ EchoWindow(nursery.pet) }
         AttachmentPanel("tideBell"){ TideBell(nursery.pet) }
     }) { content, attachments ->
         val camera=AnchorEntity(AnchorTarget.createCameraTarget())
         content.addEntity(camera)
-        attachments.entity("menu")?.let { menu ->
+        val menu=attachments.entity("menu")
+        menu?.let { menu ->
             camera.addChild(menu)
             menu.components.set(TransformComponent().apply { position=Vector3(.03f,-.281f,-.96f) })
         }
@@ -58,7 +59,7 @@ fun HomeStage(){
         val title=attachments.entity("title")
         title?.let{
             camera.addChild(it)
-            it.components.set(TransformComponent().apply{position=Vector3(.02f,.36f,-1.07f)})
+            it.components.set(TransformComponent().apply{position=Vector3(.023f,.015f,-.81f)})
         }
         val echo=attachments.entity("echo")
         echo?.let{
@@ -79,6 +80,10 @@ fun HomeStage(){
         val dome=ModelEntity(MeshResource.createSphere(8f),night)
         camera.addChild(dome)
         val calf=Calf(ctx)
+        val hero=Calf(ctx,"atlas-whale")
+        val heroPose=TransformComponent()
+        hero.entity.components.set(heroPose)
+        camera.addChild(hero.entity)
         val body=calf.entity
         val tr=TransformComponent()
         body.components.set(tr)
@@ -104,8 +109,18 @@ fun HomeStage(){
         content.subscribe(SceneEvents.Update::class.java){ e ->
             val pet=nursery.pet
             if(previous!==pet){previous=pet;tracker=nursery.tracker}
-            if(!pet.catalog)tracker.tick()
+            if(!pet.catalog || !pet.life.admitted)tracker.tick()
             clock+=e.deltaTime.coerceIn(0f,.07f)
+            val preview=pet.catalog && pet.pageIndex==0
+            if(hero.entity.selfEnabled!=preview)hero.entity.enabled=preview
+            if(preview){
+                heroPose.position=Vector3(.213f+.009f*cos(clock*.64f),.079f+.014f*sin(clock*1.15f),-.642f+.02f*sin(clock*.64f))
+                heroPose.eulerAngles=EulerAngles(0f,15f+15f*sin(clock*.56f),-3f-7f*cos(clock*1.15f))
+                heroPose.scaleVector=Vector3(.313f,.313f,.313f)
+                hero.move(clock*2.35f,0f,1f-exp(-((clock%5.3f-2.7f)*10f).pow(2)),.71f,bank=.17f*cos(clock*1.15f),lean=.12f*sin(clock*.76f))
+            }
+            if(body.selfEnabled==pet.catalog)body.enabled=!pet.catalog
+            if(menu!=null && menu.selfEnabled==pet.catalog)menu.enabled=!pet.catalog
             if(title!=null && title.selfEnabled!=pet.catalog)title.enabled=pet.catalog
             if(dome.selfEnabled!=pet.catalog)dome.enabled=pet.catalog
             pet.step(e.deltaTime.coerceIn(0f,.07f))
@@ -114,7 +129,7 @@ fun HomeStage(){
             val window=l.marks[Place.WINDOW]
             val visible=!pet.catalog && window!=null && l.visit==Place.WINDOW && l.folded
             if(bell!=null && bell.selfEnabled!=visible)bell.enabled=visible
-            val listening=l.lesson!=null && !pet.catalog
+            val listening=(l.lesson!=null || pet.teachingWave) && !pet.catalog
             if(echo!=null && echo.selfEnabled!=listening)echo.enabled=listening
             if(visible){
                 bellPose.position=Vector3(window.x,window.y+.54f,window.z)
@@ -122,10 +137,6 @@ fun HomeStage(){
                 bellPose.eulerAngles=EulerAngles(0f,57.29578f*atan2(pet.view.x-window.x,pet.view.z-window.z),0f)
             }
             if(pet.catalog){
-                tr.position=Vector3(.035f+.057f*cos(clock*.64f),.045f+.035f*sin(clock*1.15f),-1.09f+.063f*sin(clock*.64f))
-                tr.eulerAngles=EulerAngles(0f,14f+15f*sin(clock*.56f),-3f-6f*cos(clock*1.15f))
-                tr.scaleVector=Vector3(.73f,.73f,.73f)
-                calf.move(clock*2.35f,0f,1f-exp(-((clock%5.3f-2.7f)*10f).pow(2)),.69f,bank=.17f*cos(clock*1.15f),lean=.12f*sin(clock*.76f))
                 dots.forEachIndexed{i,(dot,tf)->
                     if(!dot.selfEnabled)dot.enabled=true
                     tf.position=Vector3(.81f*sin(35f*i)+.03f*sin(clock+i),((.137f*i+.04f*clock)%1.25f)-.47f,-1.48f)
@@ -140,7 +151,7 @@ fun HomeStage(){
             tr.position=Vector3(.04f+p.x*s,p.y*s,p.z*s)
             tr.eulerAngles=EulerAngles(p.pitch,p.yaw,p.roll)
             tr.scaleVector=Vector3(len,len,len)
-            calf.move(pet.phase,pet.curl,pet.eye,pet.stroke,pet.bite,pet.bank,pet.swim,pet.swim.lean+.075f*sin(pet.phase*.58f)+.24f*pet.curl)
+            calf.move(pet.phase,pet.curl,pet.eye,pet.stroke,pet.bite,pet.bank,pet.swim,pet.swim.lean*.75f+.40f*pet.bank+.075f*sin(pet.phase*.58f)+.24f*pet.curl,pet.expression)
             dots.forEachIndexed { i,(dot,tf) ->
                 val feed=i<3
                 val ring=i>=10
@@ -149,12 +160,12 @@ fun HomeStage(){
                 if(dot.selfEnabled!=active) dot.enabled=active
                 if(active){
                     val a=if(ring)(i-10)*.523599f+pet.ring else i*2.4f
-                    val r=if(ring).006f*sin(pet.ring*3.14159f) else if(feed) .006f*pet.food else .0039f*sin(q*3.14159f)
+                    val r=if(ring).005f+.0045f*sin(pet.ring*3.14159f) else if(feed) .006f*pet.food else .0039f*sin(q*3.14159f)
                     val h=pet.swim.yaw
-                    val point=if(feed)pet.swim.lure(len) else Site(pet.swim.x-.187f*len*cos(h),pet.swim.y,pet.swim.z+.187f*len*sin(h))
+                    val point=if(feed)pet.swim.lure(len) else Site(.04f+p.x*s-.46f*len*cos(h),p.y*s+.09f*len,p.z*s+.46f*len*sin(h))
                     val spread=if(ring).08f+.13f*pet.ring else if(feed).013f else .017f+q*.055f
                     val drop=if(ring)spread*sin(a) else if(feed).012f*sin(a) else .018f+q*(.13f+.034f*sin(a))
-                    tf.position=Vector3(point.x+cos(a)*spread*s,point.y+drop*s,point.z+(if(ring).04f else sin(a)*spread*s))
+                    tf.position=Vector3(point.x+cos(a)*spread*s,point.y+drop*s,point.z+(if(ring).105f*s else sin(a)*spread*s))
                     tf.scaleVector=Vector3(r*s,r*s,r*s)
                 }
             }

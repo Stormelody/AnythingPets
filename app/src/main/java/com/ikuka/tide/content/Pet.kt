@@ -36,8 +36,8 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     private var feeds=memory.getInt("meals",0).coerceIn(0,24)
     val life=Life(memory,feeds,fast)
     var catalog by mutableStateOf(!life.admitted)
+    var pageIndex by mutableIntStateOf(0)
     var confirm by mutableStateOf(false)
-    var library by mutableStateOf(!fast)
     var guided by mutableStateOf(fast && !memory.getBoolean("completed",false))
     var farewell by mutableStateOf(false)
     fun finishTour(){
@@ -59,11 +59,16 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
             folded=true;quiet=false;go(Place.WINDOW)
         }
     }
+    fun meet(){
+        if(life.admitted){begin();return}
+        val entry=ahead(kotlin.random.Random.nextInt(82,112)*.01f,.055f,kotlin.random.Random.nextInt(-17,12)*.01f)
+        swim.x=entry.x;swim.y=entry.y;swim.z=entry.z
+        catalog=false;life.folded=true
+    }
     fun begin(){
         if(!life.admitted){
+            if(catalog)meet()
             life.admit()
-            val entry=ahead(kotlin.random.Random.nextInt(82,102)*.01f,.05f,kotlin.random.Random.nextInt(-18,4)*.01f)
-            swim.x=entry.x;swim.y=entry.y;swim.z=entry.z
         }
         catalog=false;life.folded=true
     }
@@ -136,6 +141,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     var joy=0f
     val scale get()=distanceScale(length)
     var pose=Pose(0f,0f,0f,0f,0f,0f)
+    val expression=Expression()
     private var softNod=0f
     private var softRoll=0f
     private var softEye=1f-curl
@@ -146,9 +152,13 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         val bob=(.009f+.015f*atRest)*sin(clock*1.52f)*s
         val sway=atRest*.014f*s*cos(1.17f*clock)
         val rock=atRest*.095f*sin(clock*1.3f)
-        pose=Pose((swim.x+sway+.27f*length*cos(h+rock)-.04f)/s,
-            (swim.y+bob-.27f*length*sin(swim.tilt))/s,(swim.z-.27f*length*sin(h+rock))/s,(h+rock)*57.29578f,0f,0f)
-        swim.spine(length,curl,nod)
+        val ex=expression
+        val push=s*ex.front
+        val dx=ex.lateral*s*cos(faceYaw)+push*sin(faceYaw)
+        val dz=ex.lateral*s*sin(faceYaw)-push*cos(faceYaw)
+        pose=Pose((swim.x+sway+dx+.27f*length*cos(h+rock)-.04f)/s,
+            (swim.y+bob+ex.lift*s-.27f*length*sin(swim.tilt))/s,(swim.z+dz-.27f*length*sin(h+rock))/s,(h+rock)*57.29578f,0f,0f)
+        swim.spine(length,curl,nod,ex.bend)
     }
     init {
         life.echo=::answer
@@ -168,8 +178,28 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         sound.play(id,level*(1f-max(0f,pan)),level*(1f+min(0f,pan)),1,0,rate)
     }
     fun release(){life.save();sound.release()}
+    // Only the gesture being taught can change the lesson. Incidental motion
+    // must not replace the active task or cancel a visit to the window.
+    val teachingWave get()=guided && !catalog && life.tasted && mood==Mood.ROAM &&
+        !life.g.recall && !life.singing && life.spell==null
+    fun canGesture(c:Cue):Boolean {
+        if(catalog || farewell || !canTouch || life.spell!=null)return false
+        if(life.singing)return c==Cue.CLAP && life.waiting
+        if(!guided)return c==Cue.RUB || mood==Mood.ROAM
+        return when(c){
+            Cue.WAVE -> teachingWave && !life.responded
+            Cue.RUB -> life.g.recall && !life.touched
+            Cue.CLAP -> false
+        }
+    }
+    fun wave(){
+        if(!canGesture(Cue.WAVE))return
+        if(guided && life.learn[Cue.WAVE]!=3) life.lesson=Cue.WAVE
+        life.signal(Cue.WAVE)
+        if(guided) life.folded=true
+    }
     fun touch(){
-        if(catalog)return
+        if(catalog || !life.admitted)return
         if(life.singing)answer() else if(mood==Mood.NAP) action(Mood.WAKE) else if(canTouch && (!guided || life.g.recall && !life.touched)) life.head()
     }
     fun action(to:Mood){
@@ -217,7 +247,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(catalog)return
         clock+=dt
         if(mood!=Mood.NAP)life.advance(dt)
-        life.tick(dt,mood==Mood.ROAM)
+        if(life.admitted)life.tick(dt,mood==Mood.ROAM)
         bite=0f
         breath=0f
         bank=.13f*sin(clock*.91f)
@@ -243,7 +273,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
             if(magic!=realm){
                 realm=magic
                 val pool=magic==Spell.POOL
-                garden=ahead(if(pool)1.43f else if(magic==Spell.DEEP)1.62f+.67f*length else 1.53f,if(pool)-.1f else .10f)
+                garden=ahead(if(pool)1.43f else if(magic==Spell.DEEP)1.62f+.67f*length else 1.53f,if(pool)-.1f else if(magic==Spell.DEEP).31f else .10f)
             }
             if(magic!=null){
                 val at=if(l.preview || magic==Spell.DEEP)null else l.marks[magic.target]
@@ -286,7 +316,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(active){
             val pulse=.5f+.5f*cos(clock*1.1f-.7f+.68f*sin(clock*.73f))
             val pace=when{
-                goal==null->(.15f+.159f*pulse)*(.60f+l.energy*.004f+l.g.motion*.001f)
+                goal==null->expression.cruiseSpeed*(.15f+.159f*pulse)*(.60f+l.energy*.004f+l.g.motion*.001f)
                 mood==Mood.COME && known->.51f+l.g.brain*.0018f
                 mood==Mood.EAT->.51f
                 else->.425f
@@ -320,6 +350,11 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                     }
                 }else curl=max(0f,curl-dt*.9f)
                 if(l.curious>0f){
+                    // Lift the near shoulder and peek, then tuck the chin after praise.
+                    val a=if(l.responded)1.6f-l.curious else 1.1f-l.curious
+                    val peek=sin(3.14159f*(a/(if(l.responded)1.6f else 1.1f)).coerceIn(0f,1f))
+                    bank+=.24f*peek
+                    if(!l.responded)eye*=1f-.92f*peek*peek
                     nod+=.30f*sin(l.curious*2f);bank+=.56f*sin(l.curious*3.9f)
                     breath=1f-l.curious/1.7f
                 }
@@ -351,7 +386,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                         memory.edit().putInt("meals",feeds).apply()
                     }
                 }
-                if(!eat && l.g.style>=5 && after>0f){nod+=.17f*sin(4f*after);bank+=.35f*sin(2f*after)}
+                if(!eat && l.g.style>=5 && after>0f){nod+=.06f*sin(4f*after);bank+=.17f*sin(2f*after)}
                 if(l.patTime>0f){
                     if(old<age && l.patTime>1.94f && previousPat<=0f)play(close,.5f,1.16f)
                     eye*=.14f;nod+=.15f*sin(l.patTime*4)
@@ -387,11 +422,15 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(mood!=Mood.REST && mood!=Mood.NAP && mood!=Mood.WAKE && mood!=Mood.ROAM)
             curl=max(0f,curl-dt*.9f)
         length+=(adultSize-length)*(1f-exp(-dt*1.7f))
+        expression.step(this,dt)
+        eye*=1f-.98f*expression.closed
+        bite=max(bite,expression.mouth)
+        nod+=expression.nod
         val effort=(if(active)swim.speed/s else 0f).coerceIn(0f,.6f)
         atRest+=((if(swim.arrived || mood==Mood.NAP)1f else 0f)-atRest)*(1f-exp(-dt*3f))
-        phase+=dt*(1.45f+3.75f*effort+.32f*sin(clock*.95f))
-        val glide=.63f+.37f*ease(.5f+.54f*sin(clock*1.66f))
-        stroke+=((.105f*curl+(1f-curl)*(.34f+1.36f*effort)*glide)-stroke)*(1f-exp(-dt*4f))
+        phase+=dt*(1.62f+3.80f*effort+1.3f*expression.kick+.39f*sin(clock*.95f))
+        val glide=(.63f+.37f*ease(.5f+.54f*sin(clock*1.66f)))*(if(l.patTime>0f || l.curious>0f).53f else 1f)
+        stroke+=((.105f*curl+(1f-curl)*((.45f+1.21f*effort)*glide+expression.kick).coerceIn(.1f,1.52f))-stroke)*(1f-exp(-dt*4f))
         bank+=swim.lean*.82f
         softNod+=(nod-softNod)*(1f-exp(-dt*7f))
         softRoll+=(bank-softRoll)*(1f-exp(-dt*5f));bank=softRoll

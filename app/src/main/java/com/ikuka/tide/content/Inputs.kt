@@ -60,7 +60,7 @@ internal class Inputs(val pet:Pet){
             l.note("已标记"+which.title+"，可调距离")
             if(pet.mood==Mood.ROAM) l.go(which)
         }
-        if(!l.gestureOn || pet.catalog)return
+        if(!l.gestureOn || pet.catalog || !l.admitted)return
         val data=runCatching{provider.latestData}.getOrNull()
         val a=data?.left?.joint(HandJoint.Index.PALM)?.position
         val b=data?.right?.joint(HandJoint.Index.PALM)?.position
@@ -71,14 +71,24 @@ internal class Inputs(val pet:Pet){
         l.handStatus="手势已开启"
         if(!pet.canTouch){touching=false;armed=false;leftOpen=false;return}
         val now=l.current
-        if((pet.mood==Mood.ROAM || l.singing) && a!=null && b!=null){
+        if(pet.canGesture(Cue.CLAP) && a!=null && b!=null){
             val gap=(a-b).length()
             if(gap>.22f)leftOpen=true
             if(leftOpen && gap<.105f && now-last>.75f){
                 leftOpen=false;armed=false;last=now;l.signal(Cue.CLAP);return
             }
         }
-        if(l.singing)return
+        else leftOpen=false
+        if(pet.canGesture(Cue.RUB)){
+            val head=pet.pose
+            val base=Vector3(.04f+head.x*pet.scale,head.y*pet.scale,head.z*pet.scale)
+            val tip=base+com.pico.spatial.core.math.EulerAngles(head.pitch,head.yaw,head.roll).toQuat()
+                .rotateVector(Vector3(-.31f,.065f,0f)*pet.length)
+            val near=listOfNotNull(a,b).any{ hand->local(hand)?.let{(it-tip).length()<.072f+pet.length*.075f}==true }
+            if(near&&!touching)pet.touch()
+            touching=near
+        }else touching=false
+        if(!pet.canGesture(Cue.WAVE)){armed=false;return}
         if(!armed){armed=true;low=p.y;high=p.y;lifting=false;waveAt=-5f}
         if(!lifting){
             low=min(low,p.y)
@@ -94,7 +104,7 @@ internal class Inputs(val pet:Pet){
                                 pet.handSite=Site(q.x,q.y,q.z)
                             }
                         }
-                        l.signal(Cue.WAVE)
+                        pet.wave()
                     }
                 }else waveAt=now
             }
@@ -102,13 +112,6 @@ internal class Inputs(val pet:Pet){
             high=max(high,p.y)
             if(high-p.y>.085f){lifting=false;low=p.y}
         }
-        val head=pet.pose
-        val base=Vector3(.04f+head.x*pet.scale,head.y*pet.scale,head.z*pet.scale)
-        val tip=base+com.pico.spatial.core.math.EulerAngles(head.pitch,head.yaw,head.roll).toQuat()
-            .rotateVector(Vector3(-.31f,.065f,0f)*pet.length)
-        val near=listOfNotNull(a,b).any{ hand->local(hand)?.let{(it-tip).length()<.072f+pet.length*.075f}==true }
-        if(near&&!touching)l.head()
-        touching=near
     }
     suspend fun scan(){
         if(l.scanning)return

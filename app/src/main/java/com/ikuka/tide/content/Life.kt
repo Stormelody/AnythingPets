@@ -35,7 +35,8 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
         g.brain=kotlin.random.Random.nextInt(18,34)
         g.bond=kotlin.random.Random.nextInt(17,31)
         g.hp=kotlin.random.Random.nextInt(78,96)
-        happy=kotlin.random.Random.nextInt(56,76);hunger=kotlin.random.Random.nextInt(41,64)
+        val old=hunger
+        happy=kotlin.random.Random.nextInt(56,76);hunger=41+(old-41+kotlin.random.Random.nextInt(1,23))%23
         rolled=true;save()
     }
     fun admit(){admitted=true;stamp=now();save()}
