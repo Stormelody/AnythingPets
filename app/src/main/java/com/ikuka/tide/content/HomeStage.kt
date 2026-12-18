@@ -47,13 +47,20 @@ fun HomeStage(){
         val camera=AnchorEntity(AnchorTarget.createCameraTarget())
         content.addEntity(camera)
         val menu=attachments.entity("menu")
+        val menuPose=TransformComponent()
+        var lowered=true
         menu?.let { menu ->
             camera.addChild(menu)
-            menu.components.set(TransformComponent().apply { position=Vector3(.03f,-.281f,-.96f) })
+            menu.components.set(menuPose.apply { position=Vector3(.03f,-.365f,-.96f) })
         }
+        val launch=Entity()
+        launch.components.set(AnchorComponent(AnchorTarget.createCameraTarget(),AnchorComponent.TrackingMode.ONCE))
+        content.addEntity(launch)
         val home=Entity()
-        home.components.set(AnchorComponent(AnchorTarget.createCameraTarget(),AnchorComponent.TrackingMode.ONCE))
-        content.addEntity(home)
+        val level=TransformComponent()
+        home.components.set(level)
+        launch.addChild(home)
+        val room=RoomFrame(camera,launch,level)
         val activity=Entity()
         home.addChild(activity)
         val title=attachments.entity("title")
@@ -102,6 +109,25 @@ fun HomeStage(){
             e to trans
         }
         val ocean=lazy {Ocean(home)}
+        // Thin bars expose the test plane only when explicitly requested.
+        val testFence=lazy {
+            val root=Entity()
+            home.addChild(root)
+            val edge=MeshResource.createBox(Vector3(1f,1f,1f),0f)
+            fun bar(y:Float,z:Float,h:Float,w:Float){
+                val rod=ModelEntity(edge,foam)
+                root.addChild(rod)
+                rod.components.set(TransformComponent().apply{
+                    position=Vector3(0f,y,z)
+                    scaleVector=Vector3(.0024f,h,w)
+                })
+            }
+            for(i in -2..2)bar(0f,i*.29f,.94f,.003f)
+            for(i in -2..2)bar(i*.235f,0f,.003f,1.16f)
+            val transform=TransformComponent()
+            root.components.set(transform)
+            root to transform
+        }
         
         var tracker=inputs
         var previous=pet
@@ -109,14 +135,14 @@ fun HomeStage(){
         content.subscribe(SceneEvents.Update::class.java){ e ->
             val pet=nursery.pet
             if(previous!==pet){previous=pet;tracker=nursery.tracker}
-            if(!pet.catalog || !pet.life.admitted)tracker.tick()
+            tracker.tick(room)
             clock+=e.deltaTime.coerceIn(0f,.07f)
             val preview=pet.catalog && pet.pageIndex==0
             if(hero.entity.selfEnabled!=preview)hero.entity.enabled=preview
             if(preview){
-                heroPose.position=Vector3(.213f+.009f*cos(clock*.64f),.079f+.014f*sin(clock*1.15f),-.642f+.02f*sin(clock*.64f))
+                heroPose.position=Vector3(.261f+.009f*cos(clock*.64f),.079f+.012f*sin(clock*1.15f),-.642f+.02f*sin(clock*.64f))
                 heroPose.eulerAngles=EulerAngles(0f,15f+15f*sin(clock*.56f),-3f-7f*cos(clock*1.15f))
-                heroPose.scaleVector=Vector3(.313f,.313f,.313f)
+                heroPose.scaleVector=Vector3(.29f,.29f,.29f)
                 hero.move(clock*2.35f,0f,1f-exp(-((clock%5.3f-2.7f)*10f).pow(2)),.71f,bank=.17f*cos(clock*1.15f),lean=.12f*sin(clock*.76f))
             }
             if(body.selfEnabled==pet.catalog)body.enabled=!pet.catalog
@@ -125,11 +151,23 @@ fun HomeStage(){
             if(dome.selfEnabled!=pet.catalog)dome.enabled=pet.catalog
             pet.step(e.deltaTime.coerceIn(0f,.07f))
             val l=pet.life
+            val needsRoom=pet.guided || !l.admitted
+            if(needsRoom!=lowered){
+                lowered=needsRoom
+                menuPose.position=Vector3(.03f,if(lowered)-.365f else -.281f,-.96f)
+            }
+            val fence=pet.demoWall
+            if(fence!=null && !pet.catalog){
+                val (node,tf)=testFence.value
+                if(!node.selfEnabled)node.enabled=true
+                tf.position=Vector3(fence.x,fence.y,fence.z)
+                tf.scaleVector=Vector3(pet.scale,pet.scale,pet.scale)
+            }else if(testFence.isInitialized() && testFence.value.first.selfEnabled)testFence.value.first.enabled=false
             if(l.spell!=null || l.visit==Place.WINDOW || ocean.isInitialized()) ocean.value.step(l,pet)
             val window=l.marks[Place.WINDOW]
             val visible=!pet.catalog && window!=null && l.visit==Place.WINDOW && l.folded
             if(bell!=null && bell.selfEnabled!=visible)bell.enabled=visible
-            val listening=(l.lesson!=null || pet.teachingWave) && !pet.catalog
+            val listening=pet.training!=null && l.gestureOn && !pet.catalog && pet.demoWall==null
             if(echo!=null && echo.selfEnabled!=listening)echo.enabled=listening
             if(visible){
                 bellPose.position=Vector3(window.x,window.y+.54f,window.z)
@@ -145,13 +183,15 @@ fun HomeStage(){
                 }
                 return@subscribe
             }
+            calf.move(pet.phase,pet.curl,pet.eye,pet.stroke,pet.bite,pet.bank,pet.swim,pet.swim.lean*.75f+.40f*pet.bank+.075f*sin(pet.phase*.58f)+.24f*pet.curl,pet.expression)
+            pet.fitBody(calf.vertices)
+            pet.locate()
             val p=pet.pose
             val s=pet.scale
-            val len=pet.length
+            val len=pet.renderedSize
             tr.position=Vector3(.04f+p.x*s,p.y*s,p.z*s)
             tr.eulerAngles=EulerAngles(p.pitch,p.yaw,p.roll)
             tr.scaleVector=Vector3(len,len,len)
-            calf.move(pet.phase,pet.curl,pet.eye,pet.stroke,pet.bite,pet.bank,pet.swim,pet.swim.lean*.75f+.40f*pet.bank+.075f*sin(pet.phase*.58f)+.24f*pet.curl,pet.expression)
             dots.forEachIndexed { i,(dot,tf) ->
                 val feed=i<3
                 val ring=i>=10

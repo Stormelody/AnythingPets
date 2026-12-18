@@ -33,45 +33,72 @@ fun main(){
             touch();touch()
             until{mood==Mood.ROAM}
             repeat(14*run){step(.016f)}
-            check(!canGesture(Cue.WAVE))
-            action(Mood.EAT)
-            until{mood==Mood.ROAM}
-            check(teachingWave && life.tasted && !canGesture(Cue.CLAP))
-            wave()
-            check(life.responded && !canGesture(Cue.WAVE))
-            repeat(515){step(.016f)}
-            life.reward()
-            check(life.learn[Cue.WAVE]==0 && !life.responded)
-            repeat(3){
-                wave()
-                repeat(80){step(.016f)}
-                check(mood==Mood.ROAM)
-                life.reward()
-                repeat(53){step(.016f)}
+            val steps=listOf(Cue.WAVE to StrokeKey.CLAP,Cue.CLAP to StrokeKey.LIFT)
+            roll={if(run%2==0)99 else 0}
+            val order=if(run%3==0)steps else steps.reversed()
+            for((k,key) in order){
+                startLesson(k,true)
+                stroke(key)
+                bind()
+                check(life.signals.code(k)==key.digit.toString())
+                val old=life.interaction
+                stroke(StrokeKey.LEFT)
+                check(mood==Mood.ROAM && life.interaction==old)
+                repeat(3){i->
+                    stroke(key)
+                    if(mood==Mood.ROAM){
+                        check(life.interaction==old+i*10 && life.odds(k)==100)
+                        repeat(65){step(.016f)}
+                        stroke(key)
+                    }
+                    check(mood==(if(k==Cue.CLAP)Mood.EAT else Mood.COME))
+                    check(life.interaction==old+i*10)
+                    until{settled}
+                    check(life.learn[k]==i+1 && life.interaction==old+(i+1)*10)
+                    if(!canPat)until{mood==Mood.ROAM}
+                }
             }
-            wave()
-            until{settled}
-            check(life.g.recall && canGesture(Cue.RUB) && !canGesture(Cue.WAVE))
-            touch();repeat(20){step(.016f)};touch()
+            check(life.calls==3 && life.mealsOnCue==3 && life.g.recall && canPat)
+            val wasNear=settled
+            touch();repeat(if(run==0)900 else 20){step(.016f)}
+            check(firstPat && !life.touched && (!wasNear || settled))
+            touch()
             check(life.touched)
             until{mood==Mood.ROAM}
             windowTrip()
             until{life.knocking}
-            check(Cue.entries.none { canGesture(it) })
-            life.greet()
+            if(run==0){ repeat(1200){step(.016f)};check(life.knocking) }
+            stroke(StrokeKey.LIFT)
+            check(life.knocking && life.interaction==60)
+            val startX=swim.x
+            val startZ=swim.z
+            stroke(StrokeKey.CLAP)
+            check(life.windowCalls==0 && life.interaction==60)
+            repeat(36){step(.016f)}
+            check(life.interaction==60 && !settled)
+            until{settled}
+            check(kotlin.math.hypot(swim.x-startX,swim.z-startZ)>.85f)
+            check(life.windowCalls==1 && life.interaction==70 && tested)
             until{mood==Mood.ROAM}
             song()
             until{life.waiting}
             until{!life.waiting}
-            check(!canGesture(Cue.CLAP) && life.beats==0)
-            repeat(3){until{life.waiting};check(canGesture(Cue.CLAP));touch();touch()}
-            check(life.finish && life.power==100 && life.cm==150)
+            check(!life.waiting && life.beats==0)
+            repeat(3){until{life.waiting};touch();touch()}
+            check(life.finish && life.power==100 && life.cm==150 && life.interaction==70)
             silence();life.magic(Spell.DEEP,false)
             until{mood==Mood.ROAM}
             repeat(350){step(.016f)}
             check(abs(length-1.5f)<.001f)
             finishTour()
             if(run==0){
+                replay()
+                for(i in 1..3){
+                    until{sung==i}
+                    check(expression.act==listOf(Act.LOW,Act.HIGH,Act.TRILL)[i-1])
+                }
+                until{!replaying}
+                check(farewell && life.beats==3)
                 repeat(4000){step(.016f)}
                 check(farewell && life.visit==null && !invite && !life.knocking)
             }
@@ -82,7 +109,7 @@ fun main(){
         home.choose(false)
         check(home.pet.life.cm==30 && home.pet.catalog)
         home.choose(true)
-        check(home.pet.life.cm==150 && !home.pet.catalog && home.pet.life.chorus)
+        check(home.pet.life.cm==150 && !home.pet.catalog && home.pet.life.chorus && home.pet.life.interaction==70)
     }
     variations(ctx)
     println("36 complete simulated runs: adoption, wake, lessons, recall, pat, help, song, deep, meal, profile recovery")

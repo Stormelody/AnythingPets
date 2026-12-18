@@ -64,6 +64,7 @@ internal class Growth(private val store:android.content.SharedPreferences, val f
     }
 }
 internal enum class CareKind(val bonus:Int,val intellect:Int,val affection:Int,val tendency:Int){
-    MEAL(130,0,4,1),PAT(150,0,9,6),LESSON(200,9,2,-1),SONG(250,3,8,3),
-    RECALL(200,4,6,2),VISIT(110,4,1,-6),WINDOW(150,6,4,-4),SLEEP(50,0,1,1)
+    PRACTICE_MEAL(40,0,1,0),MEAL(130,0,4,1),PAT(150,0,9,6),LESSON(200,9,2,-1),SONG(250,3,8,3),
+    RECALL(50,4,6,2),VISIT(110,4,1,-6),WINDOW(150,6,4,-4),SLEEP(50,0,1,1),
+    FOLLOW(75,3,4,1)
 }

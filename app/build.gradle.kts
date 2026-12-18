@@ -12,8 +12,8 @@ android {
         applicationId = "com.ikuka.anythingpets"
         minSdk = 35
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 12
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.add("arm64-v8a") }

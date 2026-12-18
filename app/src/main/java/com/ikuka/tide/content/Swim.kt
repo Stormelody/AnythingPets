@@ -5,6 +5,16 @@ import kotlin.math.*
 internal data class Site(val x:Float,val y:Float,val z:Float)
 internal fun wrap(a:Float)=atan2(sin(a),cos(a))
 internal fun distanceScale(size:Float)=1f+1.5f*(size-.3f)
+// Ease into a vertical limit without flattening the natural upstroke.
+internal fun roomHeight(y:Float,eye:Float,depth:Float,dive:Float):Float {
+    val start=eye+.10f
+    val lower=eye-.075f*depth-dive
+    return when{
+        y>start->start+.14f*tanh((y-start)/.14f)
+        y<lower->lower+.055f*tanh((y-lower)/.055f)
+        else->y
+    }
+}
 
 /** Track the forehead in metres. The local nose faces -X. All normal movement
  * integrates speed along heading, including the exit from a visit. */
@@ -19,6 +29,7 @@ internal class Swim(size:Float){
     var speed=0f
     var arrived=false
     var travel=0f
+    var bounds=Boundaries.empty
     private var sense=-1f
     private var target:Site?=null
     private var turn=0f
@@ -146,7 +157,8 @@ internal class Swim(size:Float){
             val d=hypot(dx,dz)
             if(d>radius*1.3f && abs(wrap(yaw-radial)) in 1.36f..1.78f && abs(rate)<.01f)
                 sense=if(cos(yaw)>=0f)-1f else 1f
-            val angle=radial+(if(sense<0)0f else PI.toFloat())+sense*atan2((d-radius)*2.1f,radius)
+            val desiredAngle=radial+(if(sense<0)0f else PI.toFloat())+sense*atan2((d-radius)*2.1f,radius)
+            val angle=bounds.steer(x,z,yaw,len,desiredAngle)
             val maxRate=1f/max(.18f,len*.55f)
             val want=(sense/radius*cos(wrap(angle-yaw))+wrap(angle-yaw)*5/radius).coerceIn(-maxRate,maxRate)
             rate+=(want-rate)*(1f-exp(-dt*6f))

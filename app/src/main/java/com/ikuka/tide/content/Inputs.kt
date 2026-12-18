@@ -5,29 +5,71 @@ import android.content.pm.PackageManager
 import androidx.compose.runtime.*
 import com.ikuka.tide.platform.LaunchActivity
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.core.math.Quat
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.tracking.hand.*
 import com.pico.spatial.tracking.hmd.*
 import com.pico.spatial.sense.plane.PlaneTrackingManager
+import com.pico.spatial.sense.plane.PlaneAnchor
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlin.math.*
 
-/** Coordinates relative to the room origin established on launch. No camera frames are stored. */
+/** Both save slots inhabit the same fixed, gravity-aligned room. The camera anchor
+ * may have been acquired while looking up. Never use its pitch as room pitch. */
+internal class RoomFrame(private val camera:Entity,private val launch:Entity,private val level:TransformComponent){
+    private val zero=Vector3(0f,0f,0f)
+    private val front=Vector3(0f,0f,-1f)
+    private val identity=Quat()
+    private var correction:Quat?=null
+    private var trackedEye:Vector3?=null
+    private var trackingToRoom=Quat()
+    private var eye=zero
+    fun direction(v:Vector3)=if(trackedEye==null)null else trackingToRoom.rotateVector(v)
+    fun local(point:Vector3):Vector3? {
+        val ref=trackedEye?:return null
+        return eye+trackingToRoom.rotateVector(point-ref)
+    }
+    fun update(pet:Pet,pose:HMDPose?){
+        val eyeToLaunch=camera.convertRotationTo(identity,launch)
+        val position=camera.convertPositionTo(zero,launch)
+        if(!eyeToLaunch.isFinite() || !position.length().isFinite())return
+        if(correction==null && pose!=null && pose.rotation.isFinite()){
+            val launchToTracking=pose.rotation*eyeToLaunch.conjugate()
+            val f=launchToTracking.rotateVector(front)
+            val right=launchToTracking.rotateVector(Vector3(1f,0f,0f))
+            val yaw=if(hypot(f.x,f.z)>.03f)atan2(-f.x,-f.z) else atan2(-right.z,right.x)
+            val horizontal=Quat(0f,sin(yaw*.5f),0f,cos(yaw*.5f))
+            val q=(launchToTracking.conjugate()*horizontal).normalize()
+            level.quaternion=q
+            correction=q
+            android.util.Log.i("Whale","Horizontal room reference established")
+        }
+        val inverse=correction?.conjugate()?:identity
+        val rotation=inverse*eyeToLaunch
+        eye=inverse.rotateVector(position)
+        val forward=rotation.rotateVector(front)
+        pet.view=Site(eye.x,eye.y,eye.z)
+        if(hypot(forward.x,forward.z)>.15f)pet.faceYaw=atan2(forward.x,-forward.z)
+        trackedEye=pose?.position
+        if(pose!=null)trackingToRoom=rotation*pose.rotation.conjugate()
+    }
+}
+
 internal class Inputs(val pet:Pet){
     val l=pet.life
     private val hmd=HMDTrackingProvider()
     private val provider=HandTrackingProvider()
-    private var origin:HMDPose?=null
-    private var leftOpen=false
-    private var lifting=false
-    private var low=0f
-    private var waveAt=-10f
-    private var last=-10f
-    private var high=0f
+    private var frame:RoomFrame?=null
+    private val reader=PalmReader()
     private var touching=false
-    private var armed=false
+    private var scannedAt=-10f
+    private var previousMode=""
     fun start(){runCatching{hmd.start()}}
     fun stop(){runCatching{hmd.stop()};if(l.gestureOn)runCatching{provider.stop()}}
     fun toggle(){
+        reader.clear();l.input=""
         if(l.gestureOn){
             runCatching { provider.stop() }
             l.handStatus="可用面板练习";l.gestureOn=false
@@ -37,111 +79,154 @@ internal class Inputs(val pet:Pet){
             }.onFailure{l.note("手势不可用，可以点示范")}
         }
     }
-    private fun local(p:Vector3):Vector3? {
-        val ref=origin?:return null
-        return ref.rotation.conjugate().rotateVector(p-ref.position)
-    }
-    fun tick(){
+    private fun local(p:Vector3)=frame?.local(p)
+    fun tick(room:RoomFrame){
+        frame=room
         val pose=runCatching{hmd.latestData?.hmdPose}.getOrNull()
-        if(origin==null && pose!=null)origin=pose
-        if(pose!=null){
-            val here=local(pose.position)
-            val v=origin?.rotation?.conjugate()?.rotateVector(pose.rotation.rotateVector(Vector3(0f,0f,-1f)))
-            if(here!=null)pet.view=Site(here.x,here.y,here.z)
-            if(v!=null && hypot(v.x,v.z)>.2f)pet.faceYaw=atan2(v.x,-v.z)
-        }
+        room.update(pet,pose)
         if(l.aim){
             l.aim=false
             val which=l.select
             val d=if(which==Place.WINDOW) 2f else 1.45f
             val point=pose?.let { local(it.position+it.rotation.rotateVector(Vector3(0f,0f,-d))) }
             val y=when(which){Place.BED->-.46f;Place.WINDOW->.22f;Place.WATER->-.17f}
-            l.marks[which]=Point(point?.x?:0f,if(point==null||abs(point.y)<.08f)y else point.y,point?.z?:-d)
+            val sight=pet.ahead(d,0f)
+            val contact=point?.takeIf{hypot(it.x-pet.view.x,it.z-pet.view.z)>.65f}?.let{Site(it.x,it.y,it.z)}?:sight
+            val dy=contact.y-pet.view.y
+            val height=if(abs(dy)<.08f)y else dy.coerceIn(-1.4f,.19f)
+            l.marks[which]=Point(contact.x,pet.view.y+height,contact.z)
             l.note("已标记"+which.title+"，可调距离")
             if(pet.mood==Mood.ROAM) l.go(which)
         }
         if(!l.gestureOn || pet.catalog || !l.admitted)return
         val data=runCatching{provider.latestData}.getOrNull()
-        val a=data?.left?.joint(HandJoint.Index.PALM)?.position
-        val b=data?.right?.joint(HandJoint.Index.PALM)?.position
+        val a=data?.left?.joint(HandJoint.Index.PALM)?.position?.takeIf{it.length()>.01f}
+        val b=data?.right?.joint(HandJoint.Index.PALM)?.position?.takeIf{it.length()>.01f}
         val p=b?:a
-        if(p==null || p.length()<.01f){
-            l.handStatus="等待双手入镜";armed=false;leftOpen=false;touching=false;return
+        val mode="${l.recording} ${pet.training} ${pet.canInput} ${l.singing}"
+        if(mode!=previousMode){previousMode=mode;reader.clear();touching=false}
+        if(l.current-scannedAt>2f && !l.recording && scannedAt>=0f){
+            l.input="";scannedAt=-10f;reader.clear()
         }
-        l.handStatus="手势已开启"
-        if(!pet.canTouch){touching=false;armed=false;leftOpen=false;return}
-        val now=l.current
-        if(pet.canGesture(Cue.CLAP) && a!=null && b!=null){
-            val gap=(a-b).length()
-            if(gap>.22f)leftOpen=true
-            if(leftOpen && gap<.105f && now-last>.75f){
-                leftOpen=false;armed=false;last=now;l.signal(Cue.CLAP);return
+        if(p==null){reader.clear();l.handStatus="等待手掌入镜";touching=false;return}
+        l.handStatus=if(a!=null && b!=null)"双手 · 拍手" else "单手 · 上抬或左右挥"
+        if(!pet.canTouch){reader.clear();touching=false;return}
+        if(pet.canInput || l.singing && l.waiting){
+            val palm=local(p)?:p
+            val lateral=palm.x*cos(pet.faceYaw)+palm.z*sin(pet.faceYaw)
+            val key=reader.sample(l.current,if(b==null)-1 else 1,lateral,palm.y,
+                if(a!=null && b!=null)(a-b).length() else null)
+            if(key!=null){
+                if(l.singing){if(key==StrokeKey.CLAP)pet.touch()}
+                else {
+                    val delta=palm-(local(pose?.position?:p)?:p)
+                    val hand=if(delta.length() in .32f..1.25f && (a==null || b==null) && pose!=null && local(p)!=null){
+                        val q=palm+delta*(pet.length*.21f/delta.length())
+                        Site(q.x,q.y,q.z)
+                    }else null
+                    pet.stroke(key,hand)
+                    scannedAt=if(!l.recording && l.input.isNotEmpty())l.current else -10f
+                }
+                return
             }
-        }
-        else leftOpen=false
-        if(pet.canGesture(Cue.RUB)){
+        }else reader.clear()
+        if(pet.canPat && pet.training==null){
             val head=pet.pose
             val base=Vector3(.04f+head.x*pet.scale,head.y*pet.scale,head.z*pet.scale)
             val tip=base+com.pico.spatial.core.math.EulerAngles(head.pitch,head.yaw,head.roll).toQuat()
-                .rotateVector(Vector3(-.31f,.065f,0f)*pet.length)
-            val near=listOfNotNull(a,b).any{ hand->local(hand)?.let{(it-tip).length()<.072f+pet.length*.075f}==true }
+                .rotateVector(Vector3(-.31f,.065f,0f)*pet.renderedSize)
+            val near=listOfNotNull(a,b).any{ hand->local(hand)?.let{(it-tip).length()<.072f+pet.renderedSize*.075f}==true }
             if(near&&!touching)pet.touch()
             touching=near
         }else touching=false
-        if(!pet.canGesture(Cue.WAVE)){armed=false;return}
-        if(!armed){armed=true;low=p.y;high=p.y;lifting=false;waveAt=-5f}
-        if(!lifting){
-            low=min(low,p.y)
-            if(p.y-low>.12f){
-                lifting=true;high=p.y
-                if(now-waveAt in .22f..1.7f && now-last>.85f){
-                    last=now;waveAt=-5f
-                    if(pet.mood==Mood.ROAM){
-                        if(l.learn[Cue.WAVE]==3) local(p)?.let { hand ->
-                            val delta=hand-(local(pose?.position?:return)?:return)
-                            if(delta.length() in .32f..1.25f){
-                                val q=hand+delta*(pet.length*.21f/delta.length())
-                                pet.handSite=Site(q.x,q.y,q.z)
-                            }
-                        }
-                        pet.wave()
-                    }
-                }else waveAt=now
-            }
-        }else{
-            high=max(high,p.y)
-            if(high-p.y>.085f){lifting=false;low=p.y}
+    }
+    private fun boundary(anchor:PlaneAnchor):Barrier?{
+        val kind=anchor.semantics.name
+        if(kind !in listOf("WALL","VIRTUAL_WALL","CEILING","FLOOR","DOOR","WINDOW"))return null
+        val tr=anchor.transform
+        val pt=local(tr.position)?:return null
+        val center=Site(pt.x,pt.y,pt.z)
+        // Use the largest non-degenerate triangle in anchor coordinates. Winding
+        // is not significant: the observer defines the inward-facing side.
+        val vertices=anchor.vertices
+        val indices=anchor.indices
+        var best=.000001f
+        var v=Vector3(0f,0f,1f)
+        for(j in 0 until indices.size-2 step 3){
+            val a=vertices.getOrNull(indices[j])?:continue
+            val b=vertices.getOrNull(indices[j+1])?:continue
+            val c=vertices.getOrNull(indices[j+2])?:continue
+            val cross=Vector3.cross(b-a,c-a)
+            val area=cross.length()
+            if(area>best){best=area;v=cross.normalize()}
         }
+        val world=tr.quaternion.rotateVector(v)
+        val n=frame?.direction(world)?:return null
+        val flat=kind=="CEILING" || kind=="FLOOR"
+        if(kind=="CEILING" && pt.y<=pet.view.y || kind=="FLOOR" && pt.y>=pet.view.y)return null
+        val normal=when{
+            flat && abs(n.y)<.5f -> Site(0f,1f,0f)
+            flat -> Site(n.x,n.y,n.z)
+            hypot(n.x,n.z)<.5f -> return null
+            else -> Site(n.x,0f,n.z)
+        }
+        return Barrier.from(kind,center,normal,pet.view)
     }
     suspend fun scan(){
         if(l.scanning)return
+        val room=pet.room
+        room.attempted=true
         l.scanning=true
-        l.scanStatus="正在扫描"
+        room.status="扫描中，请环顾房间"
         try{
             PlaneTrackingManager.start()
-            delay(1100)
-            var n=0
-            for(anchor in PlaneTrackingManager.loadAllAnchors().orEmpty()){
-                val key=when(anchor.semantics.toString()){
+            val planes=linkedMapOf<java.util.UUID,PlaneAnchor>()
+            withTimeoutOrNull(6500){
+                repeat(5){
+                    delay(720)
+                    for(a in PlaneTrackingManager.loadAllAnchors().orEmpty())planes[a.anchorUUID]=a
+                }
+            }
+            val surfaces=mutableListOf<Barrier>()
+            for(anchor in planes.values){
+                runCatching{boundary(anchor)}.getOrNull()?.let{surfaces.add(it)}
+                val key=when(anchor.semantics.name){
                     "BED"->Place.BED
                     "WINDOW"->Place.WINDOW
                     else->continue
                 }
                 val pt=local(anchor.transform.position)?:continue
-                if(pt.length() !in .5f..6f)continue
+                if(pt.length() !in .2f..8f || l.marks[key]?.auto==false)continue
                 val size=anchor.boundingBoxSize
                 l.marks[key]=Point(pt.x,pt.y,pt.z,max(size.x,size.y).coerceIn(.65f,3.2f),true)
-                n++
             }
-            l.scanStatus=if(n>0)"已识别 $n 个位置" else "未发现床窗"
-            l.note(l.scanStatus)
-        }catch(e:Exception){l.scanStatus="可手动标记";l.note("未获取房间数据，请手动标记")}
-        finally{runCatching{PlaneTrackingManager.stop()};l.scanning=false}
+            if(surfaces.isNotEmpty()){
+                if(pet.demoWall!=null)pet.toggleWall()
+                room.scanned=Boundaries(surfaces,pet.view)
+                val walls=surfaces.count{it.kind=="WALL"||it.kind=="VIRTUAL_WALL"}
+                val top=if(surfaces.any{it.kind=="CEILING"})"顶已识别" else "未识别顶"
+                val floor=if(surfaces.any{it.kind=="FLOOR"})"地已识别" else "未识别地"
+                room.status="墙 $walls 面 · $top · $floor"
+            }else room.status=if(room.scanned.active)"未更新，保留上次边界" else "未找到边界，可继续体验"
+            android.util.Log.i("Whale","Room scan: ${room.status}, anchors=${planes.size}")
+            l.note(room.status,4f)
+        }catch(e:kotlinx.coroutines.CancellationException){
+            room.attempted=false
+            throw e
+        }catch(e:Exception){
+            room.status=if(room.scanned.active)"扫描失败，保留上次边界" else "未获取边界，可重试"
+            l.note(room.status)
+        }finally{runCatching{PlaneTrackingManager.stop()};l.scanning=false}
     }
 }
 @Composable internal fun InputSetup(ctx:Context,inputs:Inputs){
     val l=inputs.l
     DisposableEffect(inputs){inputs.start();onDispose{inputs.stop()}}
+    LaunchedEffect(inputs){
+        if(!inputs.pet.room.attempted && l.access.isEmpty() &&
+            ctx.checkSelfPermission("com.picovr.permission.SPATIAL_DATA")==PackageManager.PERMISSION_GRANTED)
+            l.access="room"
+    }
     LaunchedEffect(l.access){
         val req=l.access
         if(req.isEmpty())return@LaunchedEffect
@@ -149,13 +234,20 @@ internal class Inputs(val pet:Pet){
         val permission="com.picovr.permission."+if(hand)"HAND_TRACKING" else "SPATIAL_DATA"
         fun granted()=ctx.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED
         if(!(hand&&l.gestureOn)&&!granted()){
-            LaunchActivity.active?.requestPermissions(arrayOf(permission),if(hand) 105 else 106)
-            var count=0
-            while(!granted()&&count++<32)delay(300)
+            if(!hand)inputs.pet.room.status="等待空间权限"
+            val code=if(hand)105 else 106
+            val host=LaunchActivity.active
+            if(host!=null && runCatching{host.requestInput(permission,code)}.isSuccess){
+                // Wait for the OS result, including time spent reading the prompt.
+                while(!granted() && host.awaiting(code) && !host.isDestroyed)delay(200)
+            }
         }
         if(hand&&l.gestureOn || granted()){
             if(hand)inputs.toggle() else inputs.scan()
-        }else l.note("未开启权限，可继续使用面板")
+        }else {
+            if(!hand)inputs.pet.room.status="未授权，无法识别墙面"
+            l.note("未开启权限，可继续使用面板")
+        }
         l.access=""
     }
 }
