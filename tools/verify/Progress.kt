@@ -7,27 +7,26 @@ fun main(){
     with(Life(sim,0,true){t}){
         reroll();val a=g.brain;reroll();check(g.brain==a)
         admit()
-        lesson=Cue.WAVE;signal(Cue.WAVE);tick(8.1f,false);reward()
-        check(learn[Cue.WAVE]==0)
-        repeat(3){signal(Cue.WAVE);reward();reward()}
-        check(learn[Cue.WAVE]==3 && cm==90 && lesson==null)
-        var action:Mood?=null
-        perform={action=it};signal(Cue.WAVE);check(action==Mood.COME)
-        recalled();check(cm==110)
-        head();tick(.2f,false);head();comfort();check(cm==125)
+        check(signals.bind(Cue.WAVE,"4"))
+        check(!signals.bind(Cue.CLAP,"41"))
+        check(signals.bind(Cue.CLAP,"11"))
+        check(interaction==0 && odds(Cue.WAVE)<100)
+        completed(Cue.WAVE,false);check(cm==42 && interaction==10)
+        head();tick(.2f,false);head();comfort();check(cm==57 && interaction==10)
         marks[Place.WINDOW]=Point(.3f,.1f,-1.7f)
         go(Place.WINDOW);onSite=true;discover(Place.WINDOW);tick(2f,true);check(knocking)
         greet();greet();check(g.windows==1 && !knocking)
-        sing();sing();check(cm==150 && power==100 && chorus)
+        completed(Cue.WAVE,false)
+        repeat(3){meal()}
+        sing();sing();check(cm==150 && power==100 && chorus && interaction==20)
         magic(Spell.DEEP,false);check(spell==Spell.DEEP);clearSpell()
         magic(Spell.POOL,false);check(spell==null && page==2)
         magic(Spell.SEA,true);tick(12.1f,true);check(spell==null)
         println("Expedition: recall, pat, window, song -> $cm cm, power=$power")
     }
     with(Life(sim,0,true){t}){
-        check(admitted && rolled && cm==150 && g.windows==1 && learn[Cue.WAVE]==3 && marks.isEmpty())
-        lesson=Cue.CLAP;repeat(3){signal(Cue.CLAP);reward()};var action:Mood?=null
-        perform={action=it};signal(Cue.CLAP);check(action==Mood.EAT)
+        check(admitted && rolled && cm==150 && g.windows==1 && learn[Cue.WAVE]==2 && marks.isEmpty())
+        check(signals.code(Cue.WAVE)=="4" && signals.code(Cue.CLAP)=="11")
     }
     for(n in 1..3){
         val db=SharedPreferences()

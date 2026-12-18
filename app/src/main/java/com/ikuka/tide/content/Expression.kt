@@ -47,9 +47,11 @@ internal class Expression {
     private var wasSea=false
     private var wasAtWindow=false
     private var wasWaiting=false
+    private var previousNote=0
+    private var wasPetted=false
     private var previous=Mood.NAP
     private var oldTraining=-1
-    private var wasResponding=false
+    private var refusals=0
     private var t=0f
     private val rise=Follower(13f)
     private val drift=Follower(10f)
@@ -86,6 +88,8 @@ internal class Expression {
         if(abs(facing)>.25f && elapsed>.4f && !pat)side=if(facing>0)1f else -1f
         val friendly=l.g.bond>=31 || l.g.style>=4
         when{
+            p.replaying && p.sung>previousNote->begin(when(p.sung){1->Act.LOW;2->Act.HIGH;else->Act.TRILL})
+            p.firstPat && !wasPetted->begin(Act.TURN_CHEEK)
             p.mood==Mood.WAKE && previous!=Mood.WAKE ->begin(Act.STRETCH)
             pat && !wasTouching->{
                 if(contact==0)contactOffset=if(friendly)1 else 0
@@ -94,9 +98,7 @@ internal class Expression {
                 }
                 begin(pick)
             }
-            l.responded && !wasResponding ->begin(when(l.lesson?.let { l.learn[it] }?:0){
-                0->Act.LISTEN;1->Act.CHECK;else->Act.RECOGNISE
-            })
+            l.refusal!=refusals ->begin(if(l.happy<50)Act.LEAVE else if(l.g.brain<40)Act.LISTEN else Act.CHECK)
             training>oldTraining && oldTraining>=0 ->begin(when(training%3){
                 1->Act.THANK;2->Act.SALUTE;else->Act.SPIRAL
             })
@@ -119,8 +121,9 @@ internal class Expression {
                 begin(pick)
             }
         }
+        previousNote=p.sung;wasPetted=p.firstPat
         wasTouching=pat;wasStill=resting && !moving;previous=p.mood;oldTraining=training
-        wasAtWindow=window;wasResponding=l.responded;wasWaiting=l.waiting;wasSea=sea
+        wasAtWindow=window;refusals=l.refusal;wasWaiting=l.waiting;wasSea=sea
         elapsed+=dt;t+=dt;spin+=dt
         val u=(elapsed/act.duration).coerceAtMost(1f)
         val a=sin(PI.toFloat()*u).coerceAtLeast(0f)

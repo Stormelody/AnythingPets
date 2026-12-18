@@ -13,11 +13,12 @@ internal data class Pose(val x:Float, val y:Float, val z:Float, val yaw:Float, v
 private fun ease(t:Float)=t.coerceIn(0f,1f).let {it*it*(3-2*it)}
 internal class Nursery(private val ctx:Context){
     private val prefs=ctx.getSharedPreferences("profiles",0)
+    private val room=RoomData()
     var pet by mutableStateOf(load(prefs.getBoolean("fast",true)))
         private set
     var tracker=Inputs(pet)
     private fun slot(fast:Boolean)=ctx.getSharedPreferences(if(fast)"expedition" else "companion",0)
-    private fun load(fast:Boolean)=Pet(ctx,slot(fast),fast)
+    private fun load(fast:Boolean)=Pet(ctx,slot(fast),fast,room)
     fun choose(fast:Boolean,clear:Boolean=false){
         if(fast==pet.life.fast && !clear)return
         pet.release()
@@ -27,7 +28,12 @@ internal class Nursery(private val ctx:Context){
         tracker=Inputs(pet)
     }
 }
-internal class Pet(context:Context,private val memory:android.content.SharedPreferences,fast:Boolean){
+internal class RoomData {
+    var scanned by mutableStateOf(Boundaries.empty)
+    var status by mutableStateOf("未扫描房间")
+    var attempted=false
+}
+internal class Pet(context:Context,private val memory:android.content.SharedPreferences,fast:Boolean,val room:RoomData=RoomData()){
     private val sound=SoundPool.Builder().setMaxStreams(3).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()).build()
     private val call=sound.load(context,R.raw.call,1)
@@ -39,21 +45,118 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     var pageIndex by mutableIntStateOf(0)
     var confirm by mutableStateOf(false)
     var guided by mutableStateOf(fast && !memory.getBoolean("completed",false))
+    private var finished by mutableStateOf(memory.getBoolean("tourDone",!guided && life.voyage && life.chorus))
+    val canResume get()=life.fast && !guided && !finished && life.admitted && !farewell &&
+        !replaying && life.spell==null && !life.singing && demoWall==null &&
+        (mood==Mood.ROAM || mood==Mood.NAP)
+    var firstPat by mutableStateOf(false)
+        private set
+    private var firstPatTime=0f
     var farewell by mutableStateOf(false)
+    fun resumeTour(){
+        if(!canResume)return
+        life.apply{cancel();endTrip();folded=true;quiet=false;hint=""}
+        roamingWide=false
+        guided=true
+        memory.edit().putBoolean("completed",false).apply()
+    }
     fun finishTour(){
-        farewell=life.spell!=null
+        farewell=life.spell==Spell.DEEP
+        if(farewell)finished=true
+        firstPat=false
         if(life.singing)silence()
         life.clearSpell()
         life.cancel()
         guided=false
         life.folded=true
-        memory.edit().putBoolean("completed",true).apply()
+        memory.edit().putBoolean("completed",true).putBoolean("tourDone",finished).apply()
     }
     private var responding=false
+    private var pendingCue:Cue?=null
+    private var fromWindow=false
+    var roll:()->Int={kotlin.random.Random.nextInt(100)}
+    private var nextTry=0f
+    val targetCue:Cue? get()=when{
+        !guided || life.singing || life.spell!=null || demoWall!=null ->null
+        life.knocking->Cue.WAVE
+        life.lesson!=null->life.lesson
+        else->life.signals.tasks.firstOrNull{life.learn[it]!=MASTERY && life.signals.code(it).isNotEmpty()}
+            ?:life.signals.tasks.firstOrNull{life.learn[it]!=MASTERY}
+    }
+    val practicing get()=targetCue!=null && mood==Mood.ROAM
+    val tested get()=life.signals.tasks.all{life.learn[it]==MASTERY} && life.windowCalls>0
+    val training get()=if(guided&&practicing)targetCue else life.lesson
+    fun startLesson(c:Cue,record:Boolean){
+        if(mood!=Mood.ROAM || catalog || life.singing || life.spell!=null)return
+        if(!life.knocking || c!=Cue.WAVE)life.endTrip()
+        life.cancel()
+        life.lesson=c
+        life.recording=record || life.signals.code(c).isEmpty()
+        life.hint=""
+        life.folded=true
+    }
+    fun bind(){
+        val c=life.lesson?:return
+        if(!life.recording)return
+        val s=life.input
+        if(!life.signals.bind(c,s)){
+            val other=life.signals.conflict(c,s)
+            life.feedback=if(other==null)"先做 1 至 4 个动作" else "与「${other.result}」开头冲突，请换一组"
+            return
+        }
+        life.recording=false;life.input="";life.feedback="已保存。现在照着做，让它试一次"
+        life.save()
+    }
+    fun stroke(key:StrokeKey,hand:Site?=null){
+        val l=life
+        if(!canInput || l.current<nextTry)return
+        if(l.recording){
+            if(l.input.length==4){l.feedback="已经录满四步，可以保存或撤销";return}
+            l.input+=key.digit;l.feedback=""
+            return
+        }
+        val seq=l.input+key.digit
+        val c=training
+        val candidates=l.signals.tasks.filter{(c==null || c==it) && l.signals.code(it).startsWith(seq)}
+        l.feedback=""
+        if(candidates.isEmpty()){
+            l.input="";l.feedback="动作对不上，按顺序从头再来"
+            if(c==null)l.note(l.feedback)
+            return
+        }
+        val match=candidates.firstOrNull{l.signals.code(it)==seq}
+        if(match==null){l.input=seq;return}
+        l.input=""
+        issue(match,hand)
+    }
+    val canInput get()=life.admitted && !catalog && !farewell && !replaying && demoWall==null &&
+        mood==Mood.ROAM && life.spell==null && !life.singing && !life.quiet &&
+        (!guided || practicing && (life.lesson!=null || life.signals.code(targetCue!!).isNotEmpty())) &&
+        (life.folded || life.lesson!=null)
+    private fun issue(c:Cue,hand:Site?){
+        val l=life
+        handSite=null
+        if(l.g.sick && c==Cue.WAVE){l.feedback="它有点虚弱，先喂食或哄睡";l.note(l.feedback);return}
+        if(c==Cue.CLAP && l.hunger<10 && !(guided && l.learn[c]!=MASTERY)){
+            l.feedback="它吃饱了，等饿了再练开饭";l.note(l.feedback);return
+        }
+        if(!l.obey(c,roll())){nextTry=l.current+.65f;return}
+        val next=if(c==Cue.WAVE)Mood.COME else Mood.EAT
+        if(c==Cue.WAVE)handSite=hand
+        val window=l.knocking
+        action(next)
+        if(mood==next){
+            if(guided && !window)l.lesson=c
+            pendingCue=c;fromWindow=window && c==Cue.WAVE;responding=c==Cue.WAVE
+            l.feedback=""
+        }
+    }
     private var knockAt=0f
     fun windowTrip(){
         if(mood!=Mood.ROAM)return
-        val pt=ahead(1.72f,.10f,.36f)
+        // Keep the virtual window beyond the grown whale's recall target.
+        // Physical/manual markers still take priority, even in a small room.
+        val pt=bounds.inset(ahead(max(1.72f,1.18f*scale),.10f,max(.36f,.42f*scale)),.24f)
         life.apply{
             marks.putIfAbsent(Place.WINDOW,Point(pt.x,pt.y,pt.z))
             folded=true;quiet=false;go(Place.WINDOW)
@@ -61,7 +164,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     }
     fun meet(){
         if(life.admitted){begin();return}
-        val entry=ahead(kotlin.random.Random.nextInt(82,112)*.01f,.055f,kotlin.random.Random.nextInt(-17,12)*.01f)
+        val entry=ahead(kotlin.random.Random.nextInt(82,112)*.01f,-.055f,kotlin.random.Random.nextInt(-17,12)*.01f)
         swim.x=entry.x;swim.y=entry.y;swim.z=entry.z
         catalog=false;life.folded=true
     }
@@ -85,12 +188,56 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     private var clock=0f
     private var age=0f
     val swim=Swim(adultSize)
+    var demoWall by mutableStateOf<Site?>(null)
+        private set
+    private var trial=Boundaries.empty
+    val bounds get()=if(demoWall==null)room.scanned else trial
+    var renderedSize=adultSize
+        private set
+    fun toggleWall(){
+        if(demoWall!=null){demoWall=null;life.note("已移除虚拟测试墙");return}
+        life.endTrip()
+        roamingWide=false
+        val wall=Site(.34f*scale,view.y,-1.33f*scale)
+        val surface=Barrier.from("TEST",wall,Site(-1f,0f,0f),Site(0f,0f,0f))?:return
+        trial=room.scanned.plus(surface)
+        demoWall=wall
+        life.folded=true
+        life.note("虚拟测试墙   ·   看它靠近后转弯",5f)
+    }
+    fun fitBody(vertices:FloatArray){
+        renderedSize=length
+        if(!bounds.active)return
+        val s=scale
+        val hit=bounds.fit(Site(.04f+pose.x*s,pose.y*s,pose.z*s),pose.yaw*PI.toFloat()/180f,length,vertices)
+        renderedSize=hit.size
+        val at=hit.center
+        pose=pose.copy(x=(at.x-.04f)/s,y=at.y/s,z=at.z/s)
+    }
     private var arrivedAt=-1f
     private var target:Site?=null
     private var stop:Site?=null
+    private var lastMark:Point?=null
+    private var visitGoal:Site?=null
     var handSite:Site?=null
     var faceYaw=0f
+    var bearing by mutableStateOf("")
+        private set
+    fun locate(){
+        val dx=.04f+pose.x*scale-view.x
+        val dz=pose.z*scale-view.z
+        val a=wrap(atan2(dx,-dz)-faceYaw)
+        val limit=if(bearing.isEmpty()).68f else .53f
+        bearing=when{
+            abs(a)<limit -> ""
+            a>0 -> "向右看  →"
+            else -> "←  向左看"
+        }
+    }
     var view=Site(0f,0f,0f)
+    // Follow persistent seated/standing changes, not each nod of the head.
+    private var waterline=0f
+    private var diveAllowance=0f
     fun ahead(d:Float,y:Float,x:Float=0f)=Site(view.x+d*sin(faceYaw)+x*cos(faceYaw),view.y+y,view.z-d*cos(faceYaw)+x*sin(faceYaw))
     var settled by mutableStateOf(false)
     private var asked=false
@@ -103,6 +250,38 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     private var nextInvite=32f
     private var realm:Spell?=null
     private var garden=Site(0f,0f,0f)
+    val duet=Duet(memory)
+    var replaying by mutableStateOf(false)
+        private set
+    var sung by mutableIntStateOf(0)
+        private set
+    private var replayTime=0f
+    private var backToCard=false
+    fun replay(){
+        if(duet.saved==null || guided || replaying || life.singing || life.spell!=null ||
+            (mood!=Mood.ROAM && mood!=Mood.COME))return
+        backToCard=farewell
+        farewell=false;confirm=false
+        life.apply{cancel();endTrip();quiet=false;folded=true;hint=""}
+        replaying=true;sung=0;replayTime=-.45f;invite=false
+        if(mood==Mood.ROAM)action(Mood.COME)
+    }
+    fun stopReplay(){
+        if(!replaying)return
+        replaying=false;sung=0;ring=0f
+        farewell=backToCard
+        if(mood==Mood.COME)enter(Mood.ROAM)
+    }
+    private fun playDuet(dt:Float){
+        val tune=duet.saved?:return
+        replayTime+=dt
+        if(sung<3 && replayTime>=tune.at(sung)){
+            play(call,.61f,.92f+.09f*sung)
+            sung++
+        }
+        ring=if(sung==0)0f else ((replayTime-tune.at(sung-1))/1.15f).let{if(it in 0f..1f)it else 0f}
+        if(replayTime>=tune.duration+1.95f)stopReplay()
+    }
     fun song(){
         if(mood==Mood.COME && (invite || settled)){
             life.folded=true;life.quiet=false;life.cancel()
@@ -123,6 +302,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     private fun answer(){
         val l=life
         if(!l.singing || !l.waiting)return
+        duet.answer(l.beats,l.current)
         l.waiting=false;l.beats++
         play(close,.74f,.87f+.12f*l.beats)
         l.heartTime=1.7f
@@ -156,19 +336,16 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         val push=s*ex.front
         val dx=ex.lateral*s*cos(faceYaw)+push*sin(faceYaw)
         val dz=ex.lateral*s*sin(faceYaw)-push*cos(faceYaw)
+        val rawY=swim.y+bob+ex.lift*min(s,1.55f)-.27f*length*sin(swim.tilt)
+        val depth=hypot(swim.x-view.x,swim.z-view.z)
+        val bodyY=if(life.spell==Spell.DEEP)rawY else roomHeight(rawY,waterline,depth,diveAllowance)
         pose=Pose((swim.x+sway+dx+.27f*length*cos(h+rock)-.04f)/s,
-            (swim.y+bob+ex.lift*s-.27f*length*sin(swim.tilt))/s,(swim.z+dz-.27f*length*sin(h+rock))/s,(h+rock)*57.29578f,0f,0f)
+            bodyY/s,(swim.z+dz-.27f*length*sin(h+rock))/s,(h+rock)*57.29578f,0f,0f)
         swim.spine(length,curl,nod,ex.bend)
     }
     init {
         life.echo=::answer
         life.homecoming={ action(Mood.COME) }
-        life.perform={ next ->
-            if(mood==Mood.ROAM && !life.singing){
-                responding=next==Mood.COME && life.learn[Cue.WAVE]==3 && !life.knocking
-                action(next)
-            } else life.note("等它游回来再试")
-        }
         Log.i("Whale","restored mood=$mood feeds=$feeds size=$length") }
     private fun play(id:Int,volume:Float,rate:Float=1f){
         val dx=swim.x-view.x; val dz=swim.z-view.z
@@ -178,29 +355,27 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         sound.play(id,level*(1f-max(0f,pan)),level*(1f+min(0f,pan)),1,0,rate)
     }
     fun release(){life.save();sound.release()}
-    // Only the gesture being taught can change the lesson. Incidental motion
-    // must not replace the active task or cancel a visit to the window.
-    val teachingWave get()=guided && !catalog && life.tasted && mood==Mood.ROAM &&
-        !life.g.recall && !life.singing && life.spell==null
-    fun canGesture(c:Cue):Boolean {
-        if(catalog || farewell || !canTouch || life.spell!=null)return false
-        if(life.singing)return c==Cue.CLAP && life.waiting
-        if(!guided)return c==Cue.RUB || mood==Mood.ROAM
-        return when(c){
-            Cue.WAVE -> teachingWave && !life.responded
-            Cue.RUB -> life.g.recall && !life.touched
-            Cue.CLAP -> false
-        }
-    }
-    fun wave(){
-        if(!canGesture(Cue.WAVE))return
-        if(guided && life.learn[Cue.WAVE]!=3) life.lesson=Cue.WAVE
-        life.signal(Cue.WAVE)
-        if(guided) life.folded=true
-    }
+    val canPat get()=canTouch && !catalog && !farewell && !replaying && demoWall==null &&
+        !life.singing && life.spell==null && !life.recording &&
+        (!guided || life.calls>0 && !life.touched && targetCue==null)
     fun touch(){
-        if(catalog || farewell || !life.admitted)return
-        if(life.singing)answer() else if(mood==Mood.NAP) action(Mood.WAKE) else if(canTouch && (!guided || life.g.recall && !life.touched)) life.head()
+        if(catalog || farewell || replaying || demoWall!=null || !life.admitted)return
+        when{
+            life.singing->answer()
+            mood==Mood.NAP->action(Mood.WAKE)
+            !canTouch->return
+            life.recording->return
+            !guided->life.head()
+            life.calls>0 && !life.touched && targetCue==null->{
+                if(!firstPat){
+                    firstPat=true;firstPatTime=life.current
+                    play(close,.35f,.94f)
+                }else if(life.current-firstPatTime>=.13f){
+                    firstPat=false
+                    life.comfort()
+                }
+            }
+        }
     }
     fun action(to:Mood){
         if(mood==Mood.NAP && to!=Mood.WAKE) return
@@ -209,23 +384,29 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(life.g.sick && to==Mood.COME && !life.singing){
             life.curious=2f;life.note("它有点虚弱，喂食或哄它睡一觉");responding=false;handSite=null;return
         }
-        if(to==Mood.EAT && life.hunger<10){life.note("它吃饱了，陪它玩一会儿吧");return}
+        if(to==Mood.EAT && life.hunger<10 && !(guided && targetCue==Cue.CLAP)){
+            life.note("它吃饱了，陪它玩一会儿吧");return
+        }
         life.endTrip()
         if(to!=Mood.COME)handSite=null
         if(to==Mood.COME) roamingWide=false
         enter(to)
     }
     private fun enter(next:Mood){
+        life.input=""
+        pendingCue=null
+        fromWindow=false
         mood=next
         if(next!=Mood.COME)invite=false
         settled=false
         arrivedAt=-1f
         val s=scale
         target=when(next){
-            Mood.COME->if(life.singing || invite)swim.stage(length,ahead(.745f*s,.015f*s),faceYaw)
-                else handSite?:swim.stage(length,ahead(.78f*s,.025f*s,-.07f*s),faceYaw)
-            Mood.EAT->ahead(.895f*s,.038f*s,-.032f*s)
-            Mood.REST->ahead(.96f*s,.058f*s)
+            Mood.COME->if(life.singing || invite || replaying)swim.stage(length,ahead(.745f*s,-.07f),faceYaw)
+                else handSite?.let{it.copy(y=it.y.coerceIn(view.y-.35f,view.y+.03f))}
+                    ?:swim.stage(length,ahead((if(life.interaction>=20).68f else .78f)*s,-.045f,-.07f*s),faceYaw)
+            Mood.EAT->ahead(.895f*s,-.06f,-.032f*s)
+            Mood.REST->ahead(.96f*s,-.075f)
             else->null
         }
         handSite=null
@@ -244,10 +425,11 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         Log.i("Whale","state=$mood feeds=$feeds")
     }
     fun step(dt:Float){
+        waterline=if(catalog || clock==0f)view.y else waterline+(view.y-waterline)*(1f-exp(-dt*1.8f))
         if(catalog)return
         clock+=dt
         if(mood!=Mood.NAP)life.advance(dt)
-        if(life.admitted)life.tick(dt,mood==Mood.ROAM && !farewell)
+        if(life.admitted)life.tick(dt,mood==Mood.ROAM && !farewell && demoWall==null,guided)
         bite=0f
         breath=0f
         bank=.13f*sin(clock*.91f)
@@ -262,12 +444,14 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         var nod=.057f*sin(clock*1.4f+.4f)
         val l=life
         val wide=roamingWide && l.spell==null
-        var hub=if(wide)Site(0f,.06f,-.05f) else Site(.049f*s*sin(clock*.29f),.05f*s,-s*(1.33f+.068f*sin(clock*.37f)))
+        var hub=if(wide)Site(0f,waterline-.015f,-.05f) else Site(.049f*s*sin(clock*.29f),waterline-.015f,-s*(1.33f+.068f*sin(clock*.37f)))
         var radius=if(wide)max(1.13f,.86f*length) else (.39f+.023f*cos(clock*.59f))*s
         if(l.g.style<=-5 && !wide){radius*=1.24f;hub=hub.copy(y=hub.y+.11f*sin(clock*.64f))}
         var goal=target
         val place=l.visit
         val mark=l.marks[place]
+        val low=place==Place.BED || place==Place.WATER || l.spell==Spell.POOL
+        diveAllowance+=((if(low)1.65f else 0f)-diveAllowance)*(1f-exp(-dt*2.1f))
         if(mood==Mood.ROAM){
             val magic=l.spell
             if(magic!=realm){
@@ -285,7 +469,13 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                     }
                 radius=max(.38f,length*.46f)
             }
-            if(mark!=null)goal=Site(mark.x,mark.y+.10f,mark.z)
+            // Hold a fixed waypoint throughout the glide. Replanning on a
+            // moving headset height every frame would prevent arrival.
+            if(lastMark!=mark){
+                lastMark=mark
+                visitGoal=mark?.let{Site(it.x,min(it.y+.10f,view.y+.15f),it.z)}
+            }
+            if(mark!=null)goal=visitGoal
             if(l.patTime>0f && mark==null){
                 if(stop==null){stop=Site(swim.x,swim.y,swim.z);play(close,.43f)}
                 goal=stop
@@ -293,7 +483,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 nod=.14f*sin(l.patTime*4)
                 bank+=.26f*sin(l.patTime*3)
             }else stop=null
-            if(!l.g.sick && !l.quiet && l.hunger>=75 && !asked && t>5f && l.lesson==null && goal==null && magic==null){
+            if(demoWall==null && !l.g.sick && !l.quiet && l.hunger>=75 && !asked && t>5f && l.lesson==null && goal==null && magic==null){
                 asked=true
                 l.note("它轻声叫你，肚子有点饿了")
                 play(call,.43f,1.06f)
@@ -301,7 +491,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 return
             }
             if(l.hunger<75)asked=false
-            if(!guided && !farewell && !l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
+            if(demoWall==null && !guided && !farewell && !l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
                 magic==null && goal==null && l.hunger<75 && l.hint.isEmpty()){
                 invite=true
                 nextInvite=clock+68f
@@ -312,12 +502,19 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         if(l.knocking && clock>=knockAt){
             knockAt=clock+2.2f;play(drop,.7f,.7f)
         }
+        val roomBounds=bounds
+        swim.bounds=roomBounds
+        if(roomBounds.active){
+            val margin=.085f+.285f*length
+            goal=goal?.let{roomBounds.inset(it,margin)}
+            hub=roomBounds.inset(hub,margin+radius*.72f)
+        }
         val active=mood!=Mood.NAP && mood!=Mood.WAKE
         if(active){
             val pulse=.5f+.5f*cos(clock*1.1f-.7f+.68f*sin(clock*.73f))
             val pace=when{
                 goal==null->expression.cruiseSpeed*(.15f+.159f*pulse)*(.60f+l.energy*.004f+l.g.motion*.001f)
-                mood==Mood.COME && known->.51f+l.g.brain*.0018f
+                mood==Mood.COME && known->.51f+l.g.brain*.0018f+.0018f*min(l.interaction,50)
                 mood==Mood.EAT->.51f
                 else->.425f
             }
@@ -351,10 +548,10 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 }else curl=max(0f,curl-dt*.9f)
                 if(l.curious>0f){
                     // Lift the near shoulder and peek, then tuck the chin after praise.
-                    val a=if(l.responded)1.6f-l.curious else 1.1f-l.curious
-                    val peek=sin(3.14159f*(a/(if(l.responded)1.6f else 1.1f)).coerceIn(0f,1f))
+                    val a=1.1f-l.curious
+                    val peek=sin(3.14159f*(a/1.1f).coerceIn(0f,1f))
                     bank+=.24f*peek
-                    if(!l.responded)eye*=1f-.92f*peek*peek
+                    eye*=1f-.92f*peek*peek
                     nod+=.30f*sin(l.curious*2f);bank+=.56f*sin(l.curious*3.9f)
                     breath=1f-l.curious/1.7f
                 }
@@ -379,12 +576,19 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                     settled=true
                     if(invite){play(call,.5f,1.1f);l.note("它在哼歌，想和你一起唱",5f)}
                     else play(close,.73f,if(eat) 1.15f else 1f)
-                    if(responding && !eat){life.recalled();responding=false}
                     if(eat){
-                        life.meal()
+                        life.meal(pendingCue==Cue.CLAP && life.learn[Cue.CLAP]!=MASTERY)
                         feeds=min(24,feeds+1)
                         memory.edit().putInt("meals",feeds).apply()
                     }
+                    val done=pendingCue
+                    pendingCue=null
+                    responding=false
+                    if(done!=null){
+                        life.completed(done,fromWindow)
+                        if(guided && life.learn[done]==MASTERY)life.lesson=null
+                    }
+                    fromWindow=false
                 }
                 if(!eat && l.g.style>=5 && after>0f){nod+=.06f*sin(4f*after);bank+=.17f*sin(2f*after)}
                 if(l.patTime>0f){
@@ -393,7 +597,9 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 }
                 previousPat=l.patTime
                 if(after>0f) joy=(after/1.46f).coerceAtMost(1f)
-                if(l.singing && settled && !l.finish){
+                if(replaying && settled){
+                    playDuet(dt)
+                }else if(l.singing && settled && !l.finish){
                     bank+=.17f*sin(after*2.5f)
                     nod+=.047f*sin(after*3f)
                     interval-=dt
@@ -410,7 +616,8 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                     nod+=.115f*sin(3.14f*ring)
                     bite=.37f*sin(3.14f*ring)
                 }else ring=0f
-                if(!l.singing && !(guided && responding) && after>(if(eat)1.22f else if(invite)6.5f else if(l.fast && !l.touched)10f else if(l.g.style>=5)5.2f else 3.6f) && l.patTime<=0f) enter(Mood.ROAM)
+                val awaitingTouch=guided && !eat && (responding || l.calls>0 && !l.touched && targetCue==null)
+                if(mood!=Mood.ROAM && !replaying && !l.singing && !awaitingTouch && after>(if(eat)1.22f else if(l.lesson!=null || guided && targetCue!=null)1.35f else if(invite)6.5f else if(l.fast && !l.touched)10f else if(l.g.style>=5)5.2f else 3.6f) && l.patTime<=0f) enter(Mood.ROAM)
             }
             Mood.REST -> if(swim.arrived){
                 val rest=t-arrivedAt

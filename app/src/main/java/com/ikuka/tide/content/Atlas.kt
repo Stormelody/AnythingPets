@@ -17,7 +17,7 @@ import com.pico.spatial.ui.design.Text
 
 private class Entry(val name:String,val power:String,val note:String)
 private val entries=listOf(
-    Entry("蓝鲸","环游深海","教它听懂你的招手。长大后，它会把海带回家。"),
+    Entry("蓝鲸","环游深海","录一组你自己的动作，教它开饭或游到你身边。"),
     Entry("热带鱼群","珊瑚花园","鱼群经过的地方，一簇簇珊瑚向光舒展。"),
     Entry("鲨鱼","洋流隧道","它绕着你游一圈，水流就连成了一条隧道。"),
     Entry("虎鲸","极光海湾","跟着它唱一声，天花板会亮起一片极光。"),
@@ -34,7 +34,6 @@ private val entries=listOf(
     Entry("独角兽","彩虹原野","独角碰到光的那一刻，四周开满了花。"),
     Entry("九尾狐","梦境","九条尾巴拂过，你的房间也开始做梦。")
 )
-private val groups=listOf("水中生物","城市奇遇","远方来客","神话生物")
 private val paper=Color(0xFFFFF8EC)
 private val print=Color(0xFF123F45)
 private val quiet=Color(0xFF456363)
@@ -61,93 +60,122 @@ private val rule=Color(0xFFD9C7AA)
         Spacer(Modifier.width(78.dp).height(3.dp).background(if(chosen)stamp else Color.Transparent))
     }
 }
-private val gilt=Color(0xFFFFD48A)
-private val frost=Color(0xFFBBD3E5)
-private val midnight=Color(0xFF05162C)
+private val gilt=Color(0xFFFFDB8F)
+private val frost=Color(0xFFBCD6E1)
+private val midnight=Color(0xFF071E30)
+private val pageShape=RoundedCornerShape(18.dp)
+
+private data class Chapter(val title:String,val reason:String,val pets:List<Int>)
+// Indexes are stable slots in the illustration sheet, not the category order.
+private val chapters=listOf(
+    Chapter("城市难养","身边见得到，家里难养好",listOf(4,5,6)),
+    Chapter("非陆地生物","把房间当作海洋",listOf(0,1,2,3)),
+    Chapter("远境生物","来自极地或史前世界",listOf(8,9,10)),
+    Chapter("幻想生物","出自神话与想象",listOf(12,13,14,15,11,7))
+).also { all -> check(all.flatMap{it.pets}.sorted()==entries.indices.toList()) }
+
+private fun unlocked(id:Int)=id==0
 @Composable private fun Seal(color:Color){
-    Canvas(Modifier.size(18.dp,21.dp)){
+    Canvas(Modifier.size(17.dp,21.dp)){
         val w=size.width
         drawArc(color,180f,180f,false,Offset(.2f*w,.09f*w),Size(w*.6f,w*.84f),style=Stroke(w*.136f))
         drawRoundRect(color,Offset(0f,w*.50f),Size(w,w*.67f),CornerRadius(w*.11f))
         drawCircle(midnight,w*.103f,Offset(.5f*w,w*.8f))
     }
 }
-@Composable private fun Portrait(art:ImageBitmap,i:Int,selected:Boolean,onPress:()->Unit){
-    val open=i==0
-    val frame=when{open->gilt;selected->frost;else->Color(0xFF395573)}
-    Box(Modifier.size(133.dp,129.dp).clickable(onClick=onPress)){
+
+@Composable private fun ChapterTab(scene:ImageBitmap,index:Int,active:Boolean,onSelect:()->Unit){
+    val chapter=chapters[index]
+    val mark=if(active)gilt else Color(0xFFEBF7F8)
+    val line=if(active)Modifier.border(4.dp,gilt,pageShape) else Modifier
+    Box(Modifier.size(455.dp,125.dp).clip(pageShape).then(line).clickable(onClick=onSelect)){
         Canvas(Modifier.fillMaxSize()){
-            val w=size.width;val h=size.height
-            val sx=art.width*(i%4)/4;val sy=art.height*(i/4)/4
-            drawRect(midnight)
-            drawImage(art,IntOffset(sx,sy),IntSize(art.width/4,art.height/4),IntOffset(0,0),IntSize(w.toInt(),(h*.86f).toInt()))
-            if(!open)drawRect(Color(0xFF061932).copy(alpha=if(selected).60f else .78f))
-            drawRect(Brush.verticalGradient(0f to Color.Transparent,.59f to Color.Transparent,.83f to (if(open)Color(0xFF12466B) else midnight),1f to midnight))
-            drawRect(frame,style=Stroke(if(open)6.dp.toPx() else 3.dp.toPx()))
-            if(open){
-                for(x in 0..1)for(y in 0..1){
-                    val pt=Offset(w*x,h*y)
-                    val dx=Offset(w*.15f*(1-2*x),0f)
-                    val dy=Offset(0f,w*.15f*(1-2*y))
-                    drawLine(gilt,pt+dx,pt+dy,3.dp.toPx())
-                    drawLine(gilt,pt+dx*.50f,pt+dy*.50f,9.dp.toPx())
-                }
-            }
+            val h=scene.height/4
+            drawImage(scene,IntOffset(0,index*h+4),IntSize(scene.width,h-8),
+                IntOffset.Zero,IntSize(size.width.toInt(),size.height.toInt()))
+            drawRect(Brush.horizontalGradient(0f to Color(0xE509172B),.36f to Color(0x9A09172B),
+                .72f to Color.Transparent))
+            if(!active)drawRect(Color(0x27061224))
         }
-        Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom=6.dp),
-            horizontalArrangement=Arrangement.spacedBy(7.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically){
-            if(!open)Seal(Color(0xFF93ACC2))
-            T(entries[i].name,21,if(open)gilt else frost)
+        Column(Modifier.align(Alignment.CenterStart).padding(start=24.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                T(chapter.title,31,mark)
+                T("${chapter.pets.count(::unlocked)} / ${chapter.pets.size}",21,mark)
+            }
+            T(chapter.reason,21,paper)
         }
     }
 }
-@Composable private fun Sky(open:Boolean){
-    Canvas(Modifier.fillMaxSize()){
-        val u=size.width/1260f
-        val c=Offset(933*u,254*u)
-        val blue=if(open)Color(0xFF157CA3) else Color(0xFF28445E)
-        drawRect(Brush.radialGradient(listOf(blue,Color(0xFF0C3857),Color.Transparent),c,254*u))
-        for(i in 0..86){
-            val a=i*2.40f;val r=(48f+i*3.3f)*u
-            val p=c+Offset(cos(a),sin(a)*.64f)*r
-            drawCircle(if(i%4==0)gilt else frost,u*(i%3+1)*.62f,p)
+
+@Composable private fun Specimen(art:ImageBitmap,i:Int,selected:Boolean,width:Int,onPress:()->Unit){
+    val open=unlocked(i)
+    val shape=RoundedCornerShape(13.dp)
+    val frame=when{open->gilt;selected->Color.White;else->Color(0xFF42596B)}
+    Box(Modifier.size(width.dp,143.dp).clip(shape).border(if(open||selected)3.dp else 1.dp,frame,shape)
+        .background(if(open)paper else Color(0xFF152F43)).clickable(onClick=onPress)){
+        Canvas(Modifier.fillMaxSize()){
+            val w=size.width
+            val h=size.height
+            val sx=art.width*(i%4)/4
+            val sy=art.height*(i/4)/4
+            val d=min(w,h*.83f).toInt()
+            drawRect(paper)
+            drawImage(art,IntOffset(sx,sy),IntSize(art.width/4,art.height/4),
+                IntOffset((w.toInt()-d)/2,0),IntSize(d,d))
+            if(!open)drawRect(midnight.copy(alpha=if(selected).48f else .69f))
+            val shade=if(open)gilt else Color(0xFF112A3F)
+            drawRect(Brush.verticalGradient(0f to Color.Transparent,.64f to Color.Transparent,.76f to shade,1f to shade))
         }
-        for(r in listOf(163f,171f,201f)){
-            drawCircle(gilt.copy(alpha=if(r==171f).58f else .24f),r*u,c,style=Stroke(1.6f*u))
-        }
-        for(i in 0..59){
-            val a=i*.10471975f
-            val dir=Offset(cos(a),sin(a))
-            drawLine(gilt.copy(alpha=.67f),c+dir*(170*u),c+dir*((if(i%5==0)187 else 176)*u),1.5f*u)
-            if(i%15==0){
-                val p=c+dir*(201*u)
-                val z=Path()
-                for(j in 0..7){
-                    val v=p+Offset(cos(j*.7854f),sin(j*.7854f))*((if(j%2==0)13 else 4)*u)
-                    if(j==0)z.moveTo(v.x,v.y)else z.lineTo(v.x,v.y)
-                }
-                z.close();drawPath(z,gilt)
-            }
-        }
-        for(i in 0..2){
-            val r=(227+16*i)*u
-            drawOval(gilt.copy(alpha=.56f-i*.13f),c+Offset(-r,121*u),Size(2*r,68*u),style=Stroke(2f*u))
+        Row(Modifier.align(Alignment.BottomCenter).height(37.dp),horizontalArrangement=Arrangement.spacedBy(5.dp),
+            verticalAlignment=Alignment.CenterVertically){
+            if(!open)Seal(frost)
+            T(entries[i].name,22,if(open)midnight else Color.White)
         }
     }
 }
-@Composable private fun Call(label:String,onPress:()->Unit){
-    Box(Modifier.size(308.dp,70.dp).clickable(onClick=onPress),contentAlignment=Alignment.Center){
-        Canvas(Modifier.fillMaxSize()){
-            val w=size.width;val h=size.height
-            val path=Path().apply{
-                moveTo(0f,h/2);lineTo(h*.45f,0f);lineTo(w-h*.45f,0f);lineTo(w,h/2)
-                lineTo(w-h*.45f,h);lineTo(h*.45f,h);close()
+
+@Composable private fun Panorama(art:ImageBitmap,reef:ImageBitmap,id:Int){
+    val entry=entries[id]
+    val open=unlocked(id)
+    Box(Modifier.size(747.dp,292.dp).clip(pageShape).background(paper)){
+        if(open){
+            Canvas(Modifier.fillMaxSize()){
+                drawImage(reef,IntOffset(0,0),IntSize(reef.width,(reef.height*.84f).toInt()),
+                    IntOffset.Zero,IntSize(size.width.toInt(),size.height.toInt()))
+                drawRect(Brush.horizontalGradient(0f to Color(0xEF05213C),.35f to Color(0x89032844),
+                    .70f to Color(0x11073956),1f to Color(0x4C0B3853)))
             }
-            drawPath(path,Brush.verticalGradient(listOf(Color(0xFFFFF6DC),gilt,Color(0xFFE6A75F))))
-            drawPath(path,Color(0xFFFFF5CF),style=Stroke(3.dp.toPx()))
-            for(x in listOf(.105f,.895f))drawCircle(Color(0xFF926434),4.dp.toPx(),Offset(x*w,h*.5f))
+        }else{
+            Box(Modifier.align(Alignment.CenterEnd).padding(end=55.dp)){Cut(art,id,274)}
+            Spacer(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                0f to paper,.54f to paper,.68f to Color.Transparent,.90f to Color.Transparent,1f to paper)))
         }
-        T(label,28,midnight)
+        Column(Modifier.align(Alignment.CenterStart).padding(start=31.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Row(horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically){
+                if(!open)Seal(quiet)
+                T(if(open)"已解锁" else "未解锁",23,if(open)gilt else quiet)
+            }
+            T(entry.name,49,if(open)paper else print)
+            T("天赋  ·  "+entry.power,25,if(open)gilt else stamp)
+        }
+    }
+}
+@Composable private fun ModeSwitch(n:Nursery){
+    val current=n.pet.life.fast
+    Row(Modifier.clip(RoundedCornerShape(34.dp)).background(Color(0xFF12364D)).padding(5.dp)){
+        for(fast in listOf(true,false)){
+            val isActive=current==fast
+            Box(Modifier.size(164.dp,53.dp).clip(RoundedCornerShape(30.dp))
+                .background(if(isActive)paper else Color.Transparent).clickable{
+                    val selection=n.pet.pageIndex
+                    n.choose(fast)
+                    n.pet.pageIndex=selection
+                    n.pet.catalog=true
+                },contentAlignment=Alignment.Center){
+                T(if(fast)"初遇演示" else "日常养成",24,if(isActive)print else frost)
+            }
+        }
     }
 }
 @Composable internal fun FieldGuide(n:Nursery){
@@ -156,65 +184,62 @@ private val midnight=Color(0xFF05162C)
     val l=p.life
     Box(Modifier.size(1260.dp,712.dp)){
         if(!p.catalog)return@Box
-        val art=remember{ctx.assets.open("atlas.png").use{BitmapFactory.decodeStream(it).asImageBitmap()}}
+        fun bitmap(file:String)=ctx.assets.open(file).use{BitmapFactory.decodeStream(it).asImageBitmap()}
+        val art=remember{bitmap("atlas.png")}
+        val banners=remember{bitmap("chapters.png")}
+        val sea=remember{bitmap("reef.png")}
         val selected=p.pageIndex
-        val entry=entries[selected]
-        val open=selected==0
-        Sky(open)
-        Column(Modifier.width(615.dp).padding(start=18.dp)){
-            T("在房间里，什么都能养。",45,paper)
-            Row(Modifier.height(52.dp).width(561.dp),verticalAlignment=Alignment.CenterVertically){
-                T("生物图鉴",24,gilt)
+        val which=chapters.indexOfFirst{selected in it.pets}
+        val chapter=chapters[which]
+        val history=remember(p){chapters.map{it.pets.first()}.toMutableList()}
+        val open=unlocked(selected)
+        Row(Modifier.offset(12.dp,5.dp).size(1236.dp,79.dp),verticalAlignment=Alignment.CenterVertically){
+            T("在房间里，什么都能养。",44,paper)
+            Spacer(Modifier.weight(1f))
+            ModeSwitch(n)
+        }
+        Column(Modifier.offset(12.dp,99.dp).width(455.dp)){
+            Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically){
+                T("生物图鉴",27,paper)
                 Spacer(Modifier.weight(1f))
-                T("已解锁   01 / 16",21,frost)
+                T("已解锁   ${entries.indices.count(::unlocked)} / ${entries.size}",22,frost)
             }
-            for(row in 0..3){
-                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                    for(col in 0..3){
-                        val i=row*4+col
-                        Portrait(art,i,i==selected){p.pageIndex=i}
-                    }
-                }
-                Spacer(Modifier.height(11.dp))
-            }
-            Row(Modifier.width(561.dp),horizontalArrangement=Arrangement.SpaceBetween){
-                for((i,name) in groups.withIndex()){
-                    Box(Modifier.width(133.dp).height(43.dp).clickable{p.pageIndex=i*4},contentAlignment=Alignment.Center){
-                        T(name,21,if(i==selected/4)gilt else frost)
-                    }
+            chapters.indices.forEach { k ->
+                Spacer(Modifier.height(12.dp))
+                ChapterTab(banners,k,k==which){
+                    history[which]=selected
+                    p.pageIndex=history[k]
                 }
             }
         }
-        Box(Modifier.offset(625.dp).width(616.dp).fillMaxHeight()){
-            Row(Modifier.align(Alignment.TopCenter).height(55.dp).fillMaxWidth(),horizontalArrangement=Arrangement.Center,
-                verticalAlignment=Alignment.CenterVertically){
-                for(fast in listOf(true,false)){
-                    Box(Modifier.width(167.dp).height(51.dp).clickable{n.choose(fast)},contentAlignment=Alignment.Center){
-                        if(l.fast==fast)Spacer(Modifier.align(Alignment.BottomCenter).size(109.dp,3.dp).background(gilt))
-                        T(if(fast)"初遇演示" else "日常养成",24,if(l.fast==fast)gilt else frost)
-                    }
+        Column(Modifier.offset(501.dp,108.dp).width(747.dp)){
+            Panorama(art,sea,selected)
+            Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically){
+                T(chapter.title,27,paper)
+                Spacer(Modifier.weight(1f))
+                T("点选卡片查看天赋",21,frost)
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp,Alignment.CenterHorizontally)){
+                val width=(747+12)/chapter.pets.size-12
+                for(id in chapter.pets){
+                    Specimen(art,id,id==selected,width){p.pageIndex=id}
                 }
             }
-            if(!open)Box(Modifier.offset(0.dp,140.dp).align(Alignment.TopCenter).size(222.dp).clip(RoundedCornerShape(110.dp))){
-                Cut(art,selected,222)
-                Spacer(Modifier.fillMaxSize().background(midnight.copy(alpha=.64f)))
-            }
-            Column(Modifier.align(Alignment.BottomCenter).height(262.dp).padding(bottom=9.dp),
-                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.SpaceBetween){
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(19.dp)){
-                    if(!open)Seal(frost)
-                    T(entry.name,42,paper)
-                    T("◇   "+entry.power,26,gilt)
+            Row(Modifier.fillMaxWidth().height(99.dp),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                    T(entries[selected].note,22,paper)
+                    T(when{
+                        !open->"天赋预告   ·   本次仅开放蓝鲸"
+                        l.admitted->"已领养    ${l.cm} cm     ·     养育位  1 / ${l.g.capacity}"
+                        l.fast->"约两分钟   ·   坐姿点选   ·   七步初遇"
+                        else->"独立存档   ·   14 至 30 个照料日成年"
+                    },21,frost)
                 }
-                T(entry.note,23,paper)
-                T(when{
-                    !open->"尚未解锁   ·   本次开放蓝鲸"
-                    l.admitted->"已领养    ${l.cm} cm     ·     养育位  1 / ${l.g.capacity}"
-                    l.fast->"已解锁    ·    约两分钟    ·    坐姿点选"
-                    else->"日常独立存档    ·    14 至 30 个照料日成年"
-                },22,frost)
-                if(open)Call(if(l.admitted)"继续陪伴" else "领养蓝鲸"){p.meet()}
-                else Box(Modifier.size(300.dp,70.dp).clickable{p.pageIndex=0},contentAlignment=Alignment.Center){T("返回已解锁生物",25,gilt)}
+                Box(Modifier.size(216.dp,70.dp).clip(RoundedCornerShape(35.dp))
+                    .background(if(open)gilt else Color(0xFF23455B))
+                    .clickable{if(open)p.meet() else p.pageIndex=0},contentAlignment=Alignment.Center){
+                    T(if(!open)"去看蓝鲸" else if(l.admitted)"继续陪伴" else "领养蓝鲸",27,if(open)midnight else paper)
+                }
             }
         }
     }
@@ -230,6 +255,12 @@ private val midnight=Color(0xFF05162C)
             T(if(l.rolled)"已重置，看看它的新状态" else "初始状态随机，可重置一次",22,quiet)
         }
         Rule()
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            T("它在你前方睡着了",23)
+            Spacer(Modifier.weight(1f))
+            T(p.room.status,20,quiet)
+            Option(if(l.scanning)"扫描中" else "扫描房间",true){if(l.access.isEmpty())l.access="room"}
+        }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
             for((name,v) in listOf("饥饿度" to l.hunger,"心情" to l.happy,"警惕度" to l.vigilant,"健康" to l.g.hp)){
                 Column(verticalArrangement=Arrangement.spacedBy(9.dp)){
