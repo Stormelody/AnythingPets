@@ -71,7 +71,8 @@ internal class Swim(size:Float){
             slopes[cursor]=prev+f*(tilt-prev)
         }
     }
-    private var tailRelax=0f
+    var tailRelax=0f
+        private set
     fun spine(len:Float,curl:Float,dy:Float,look:Float=0f){
         // While gliding to a halt let the wake drain down the spine, tail last.
         val relax=tailRelax

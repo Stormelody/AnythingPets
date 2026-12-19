@@ -13,7 +13,7 @@ internal enum class Spell(val title:String,val size:Int,val need:Int,val target:
     DEEP("环游深海",150,100,Place.WATER)
 }
 internal enum class Cue(val result:String){
-    CLAP("开饭"), WAVE("过来")
+    CLAP("开饭"), WAVE("过来"), ROLL("翻身")
 }
 internal data class Point(val x:Float,val y:Float,val z:Float,val width:Float=1.5f,val auto:Boolean=false)
 
@@ -51,14 +51,20 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
         note("它记住了回家的信号  ·  第 ${g.windows} 次接它回家")
     }
     val signals=Signals(db)
+    val visits=Visits(db)
     val learn get()=signals.skills
     var lesson by mutableStateOf<Cue?>(null)
+    var freeOrders by mutableStateOf(false)
+    var showAnswer by mutableStateOf(false)
+    var retrying by mutableStateOf(false)
+    var handDeadline=-1f
+    fun clearInput(){input="";handDeadline=-1f}
     var recording by mutableStateOf(false)
     var input by mutableStateOf("")
     var feedback by mutableStateOf("")
     var refusal by mutableIntStateOf(0)
     fun odds(c:Cue)=signals.chance(c,g.brain,happy,fast)
-    fun cancel(){lesson=null;recording=false;input="";feedback=""}
+    fun cancel(){visits.forgetReply();lesson=null;freeOrders=false;showAnswer=false;recording=false;clearInput();feedback=""}
     fun obey(c:Cue,roll:Int):Boolean{
         if(roll<odds(c))return true
         signals.refused(c)
@@ -78,9 +84,12 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
         private set
     var mealsOnCue by mutableIntStateOf(db.getInt("obeyClap",0))
         private set
+    var rolls by mutableIntStateOf(db.getInt("obeyRoll",0))
+        private set
+    fun total(c:Cue)=when(c){Cue.WAVE->calls;Cue.CLAP->mealsOnCue;Cue.ROLL->rolls}
     var windowCalls by mutableIntStateOf(db.getInt("obeyWindow",0))
         private set
-    val interaction get()=(calls+mealsOnCue)*10
+    val interaction get()=(calls+mealsOnCue+rolls)*10
     var receipt by mutableStateOf("")
         private set
     private var receiptTime=0f
@@ -90,18 +99,19 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
         val beforeBrain=g.brain
         val beforeBond=g.bond
         signals.arrived(c)
+        visits.trained(c)
         g.brain=min(100,g.brain+2)
         g.bond=min(100,g.bond+1)
-        if(c==Cue.CLAP)mealsOnCue++ else {
+        if(c==Cue.CLAP)mealsOnCue++ else if(c==Cue.ROLL)rolls++ else {
             calls++
             if(fromWindow){windowCalls++;homeReward()}
             recalled()
         }
         if(fast)award(CareKind.FOLLOW,3)
         else save()
-        receipt=when{c==Cue.CLAP->"应声开饭";fromWindow->"从窗边回来了";else->"游到你身边"}+"  +10"
+        receipt=when{c==Cue.ROLL->"翻了一圈";c==Cue.CLAP->"应声开饭";fromWindow->"从窗边回来了";else->"游到你身边"}+"  +10"
         feedback=if(mastered)"学会「${c.result}」了！互动 +10，以后会稳定听令" else
-            "听懂了！互动 +10"+(if(g.brain>beforeBrain)"    智力 +${g.brain-beforeBrain}" else "")+
+            "「${c.result}」完成    互动 +10"+(if(g.brain>beforeBrain)"    智力 +${g.brain-beforeBrain}" else "")+
                 (if(g.bond>beforeBond)"    亲密 +${g.bond-beforeBond}" else "")
         receiptTime=3.6f
         note("$receipt  ·  互动值 $interaction",3.6f)
@@ -166,7 +176,7 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
     var scanStatus by mutableStateOf("可手动标记")
     var patTime=0f
     var heartTime=0f
-    var nextTrip=22f
+    var nextTrip=if(fast)22f else 52f
     var aim=false
     var scanning by mutableStateOf(false)
     var gestureOn by mutableStateOf(false)
@@ -201,9 +211,10 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
         val ed=db.edit().putInt("hunger",hunger).putInt("happy",happy).putInt("power",power)
             .putBoolean("chorus",chorus).putBoolean("touched",touched).putInt("seen",seen).putBoolean("voyage",voyage).putInt("cm",cm).putLong("time",stamp)
         g.save(ed)
-        ed.putInt("obeyWave",calls).putInt("obeyClap",mealsOnCue).putInt("obeyWindow",windowCalls)
+        ed.putInt("obeyWave",calls).putInt("obeyClap",mealsOnCue).putInt("obeyRoll",rolls).putInt("obeyWindow",windowCalls)
         ed.putBoolean("rolled",rolled).putBoolean("admitted",admitted)
         signals.save(ed)
+        visits.save(ed)
         affinity.forEach{(k,v)->ed.putInt("likes"+k.name,v)}
         ed.apply()
     }
@@ -228,14 +239,14 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
             waterTime+=dt
             if(preview && waterTime>=12f){ clearSpell();folded=page!=3 }
         }
-        if(idle && !singing && lesson==null && spell==null && !quiet){
+        if(idle && !singing && !freeOrders && lesson==null && spell==null && !quiet){
             if(visit!=null){
                 if(onSite)visitTime+=dt
                 if(visit==Place.WINDOW && visitTime>=1.5f && !knocking){
-                    knocking=true;folded=true;note("听，它在敲窗。接它回来吧",10f)
+                    cancel();knocking=true;folded=true;note("听，它在敲窗。接它回来吧",10f)
                 }
                 if(visitTime>(if(visit==Place.WINDOW)15f else 5f) && !(guiding && knocking))endTrip()
-            }else if(!guiding && marks.isNotEmpty() && folded && (!fast || chorus)){
+            }else if(!guiding && marks.isNotEmpty() && folded && !visits.watching && input.isEmpty() && (!fast || chorus)){
                 nextTrip-=dt
                 if(nextTrip<0f) {
                     val choice=marks.keys.maxByOrNull{ p->
@@ -260,11 +271,11 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
     }
     fun go(p:Place){
         if(p !in marks){note("请先标记"+p.title);return}
-        if(lesson!=null)cancel()
+        cancel()
         knocking=false;visit=p;visitTime=0f;onSite=false
         note("正游向"+p.title)
     }
-    fun endTrip(){knocking=false;visit=null;visitTime=0f;onSite=false;nextTrip=18f+(current%12f)}
+    fun endTrip(){knocking=false;visit=null;visitTime=0f;onSite=false;nextTrip=(if(fast)18f else 55f)+(current%12f)}
     fun clearSpell(){spell=null;preview=false;waterTime=0f;endTrip()}
     fun magic(s:Spell,trial:Boolean){
         if(!trial && (cm<s.size || power<s.need)){note("还需要长到 ${s.size} cm，神力达到 ${s.need}");return}
@@ -290,24 +301,27 @@ internal class Life(private val db:android.content.SharedPreferences,meals:Int,v
         save()
     }
     fun sing(){
+        visits.responded(Wish.DUET)
         if(!chorus){chorus=true;award(CareKind.SONG,8);note("第一次合唱  ·  它想带你看海",5f)}
         else {
             if(current-lastSong>30f)award(CareKind.SONG,4)
             note("它记得这段旋律",5f)
         }
-        lastSong=current
+        lastSong=current;save()
     }
     fun meal(training:Boolean=false){
+        visits.responded(Wish.FOOD)
         tasted=true
         hunger=max(0,hunger-(if(training)4 else 26))
         g.condition(if(training)3 else 12);award(if(training && fast)CareKind.PRACTICE_MEAL else CareKind.MEAL,if(training)2 else 6)
         note("吃饱了一点  ·  体长 $cm cm  ·  神力 $power")
     }
-    fun comfort(){
+    fun comfort(training:Boolean=false){
         if(patTime>0f) return
         visit?.takeIf{onSite}?.let{affinity[it]=min(5,(affinity[it]?:0)+1)}
         endTrip()
-        touched=true;patTime=2f;heartTime=1.65f
+        if(!training){touched=true;visits.responded(Wish.CHEEK)}
+        patTime=2f;heartTime=1.65f
         val rewarded=rewardTimer<=0
         if(rewarded) rewardTimer=25f
         val before=happy

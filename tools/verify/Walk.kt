@@ -69,7 +69,7 @@ fun main(){
             until{life.knocking}
             if(run==0){ repeat(1200){step(.016f)};check(life.knocking) }
             stroke(StrokeKey.LIFT)
-            check(life.knocking && life.interaction==60)
+            check(life.knocking && life.interaction==60 && !life.showAnswer && life.feedback.contains("开饭"))
             val startX=swim.x
             val startZ=swim.z
             stroke(StrokeKey.CLAP)

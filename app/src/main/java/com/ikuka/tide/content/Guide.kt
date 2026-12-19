@@ -134,10 +134,11 @@ private fun beat(p:Pet):Beat{
     val p=n.pet
     Column(Modifier.width(806.dp).padding(top=34.dp).clip(RoundedCornerShape(24.dp)).background(parchment).padding(28.dp),
         verticalArrangement=Arrangement.spacedBy(15.dp)){
-        Words("它听懂了你的两个口令",32)
+        Words("它记住了你们的约定",32)
         Words("互动值 ${p.life.interaction}    ·    开饭 ${p.life.mealsOnCue} 次    ·    过来 ${p.life.calls} 次",22,stone)
         Row(verticalAlignment=Alignment.CenterVertically){
-            Command("继续训练"){p.farewell=false;p.confirm=false;p.life.page=1;p.life.folded=false}
+            Command("自由发令"){p.farewell=false;p.confirm=false;p.openOrders()}
+            Link("教它翻身",stone){p.farewell=false;p.confirm=false;p.startLesson(Cue.ROLL,false)}
             Link("听它唱回来",stone){p.replay()}
             Link("再看一次海",stone){p.farewell=false;p.life.magic(Spell.DEEP,p.life.cm<150 || p.life.power<100)}
             Spacer(Modifier.weight(1f))
@@ -145,7 +146,7 @@ private fun beat(p:Pet):Beat{
                 if(p.confirm)n.choose(true,true) else p.confirm=true
             }
         }
-        if(p.confirm)Words("重玩只会清空演示档。选「继续训练」保留进度。",20,ochre)
+        if(p.confirm)Words("重玩只会清空演示档。选「自由发令」保留进度。",20,ochre)
     }
 }
 
@@ -185,6 +186,94 @@ private fun beat(p:Pet):Beat{
     return time
 }
 
+@Composable private fun StrokeBar(p:Pet,save:Boolean=false){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
+        verticalAlignment=Alignment.CenterVertically){
+        StrokeKey.entries.forEach{k->
+            Box(Modifier.weight(1f).height(64.dp).clip(edge).background(oceanInk)
+                .clickable(enabled=p.canInput){p.stroke(k)},contentAlignment=Alignment.Center){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Canvas(Modifier.size(25.dp)){
+                        val w=size.width
+                        fun line(a:Float,b:Float,x:Float,y:Float)=drawLine(parchment,Offset(a*w,b*w),Offset(x*w,y*w),w*.09f,StrokeCap.Round)
+                        if(k==StrokeKey.LIFT){
+                            line(.5f,.88f,.5f,.12f);line(.5f,.12f,.2f,.43f);line(.5f,.12f,.8f,.43f)
+                        }else if(k==StrokeKey.CLAP){
+                            line(.04f,.24f,.32f,.52f);line(.04f,.80f,.32f,.52f)
+                            line(.96f,.24f,.68f,.52f);line(.96f,.80f,.68f,.52f)
+                        }else{
+                            val tip=if(k==StrokeKey.LEFT).1f else .9f
+                            line(1-tip,.5f,tip,.5f);line(tip,.5f,.5f,.17f);line(tip,.5f,.5f,.83f)
+                        }
+                    }
+                    Words(k.title,23,parchment)
+                }
+            }
+        }
+        if(save)Command("保存动作"){p.bind()}
+    }
+}
+
+@Composable private fun InputLinks(l:Life){
+    Link(if(l.gestureOn)"关闭手势" else if(l.access.isEmpty())"开启手势" else "等待授权",parchment){if(l.access.isEmpty())l.access="hand"}
+    if(l.input.isNotEmpty())Link("撤销一步",parchment){l.input=l.input.dropLast(1);l.feedback="";l.handDeadline=-1f}
+}
+
+@Composable private fun Responding(p:Pet){
+    Box(Modifier.fillMaxWidth().height(64.dp).clip(edge).background(oceanInk.copy(alpha=.09f)),contentAlignment=Alignment.Center){
+        Words(when{
+            p.life.retrying->"等它回过神来…"
+            p.mood==Mood.ROLL->if(p.turning)"看，尾巴也跟着翻过来了" else "它正在找地方翻身"
+            p.settled->p.life.receipt.ifEmpty{"它在你身边"}
+            p.mood==Mood.EAT->"正在追磷虾"
+            else->"正朝你游来"
+        },23,oceanInk)
+    }
+}
+
+@Composable internal fun FreeOrders(p:Pet){
+    val l=p.life
+    val busy=p.mood!=Mood.ROAM || l.retrying
+    Column(Modifier.width(828.dp).padding(top=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(parchment)
+            .padding(24.dp,18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Words("自由发令",28)
+                Spacer(Modifier.width(24.dp))
+                Words(caption(l.input).ifEmpty{if(busy)"小鲸听到了" else if(p.bearing.isNotEmpty())p.bearing else "等你做动作"},22,stone)
+                Spacer(Modifier.weight(1f))
+                Words("互动值 ${l.interaction}",22,oceanInk)
+            }
+            if(l.showAnswer){
+                l.signals.known.forEach{k->
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Words(k.result,21,oceanInk)
+                        Spacer(Modifier.width(28.dp))
+                        Words(l.signals.name(k),20,stone)
+                        Spacer(Modifier.weight(1f))
+                        Words(if(l.learn[k]==MASTERY)"已掌握   ·   ${l.total(k)} 次" else "成功 ${l.learn[k]} / 3",19,stone)
+                    }
+                }
+            }
+            Words(l.feedback.ifEmpty{
+                if(l.input.isEmpty())"不用先选指令。做出约好的动作，看它能不能认出来。"
+                else "继续第 ${l.input.length+1} 步，或撤销上一步。"
+            },21,if(l.feedback.isEmpty())stone else oceanInk)
+            if(busy)Responding(p) else StrokeBar(p)
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.clip(edge).background(nightInk.copy(alpha=.95f)),verticalAlignment=Alignment.CenterVertically){
+            if(!busy){
+                InputLinks(l)
+                Link(if(l.showAnswer)"藏起口令" else "看口令",parchment){l.showAnswer=!l.showAnswer}
+                if(l.happy<50)Link("安抚它",parchment){l.comfort(training=true);l.feedback=l.hint}
+                Link("去训练",parchment){l.cancel();l.folded=false;l.page=1}
+            }
+            Link("收起",parchment){l.cancel()}
+        }
+    }
+}
+
 @Composable internal fun Practice(p:Pet){
     val l=p.life
     val c=p.training?:return
@@ -192,8 +281,10 @@ private fun beat(p:Pet):Beat{
     val n=l.learn[c]?:0
     val saved=l.signals.code(c).isNotEmpty()
     val rec=l.recording
-    val busy=p.mood!=Mood.ROAM
-    val second=l.signals.tasks.any{l.learn[it]==MASTERY}
+    val busy=p.mood!=Mood.ROAM || l.retrying
+    val hidden=l.knocking && !l.showAnswer
+    val conflict=if(rec && l.input.isNotEmpty())l.signals.conflict(c,l.input) else null
+    val second=l.signals.basics.any{l.learn[it]==MASTERY}
     Column(Modifier.width(864.dp).padding(top=13.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(parchment)
             .padding(25.dp,18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -206,10 +297,10 @@ private fun beat(p:Pet):Beat{
                 Words("互动值 ${l.interaction}",22,oceanInk)
             }
             if(!chosen){
-                Words(if(second)"学会「${l.signals.tasks.first{it!=c}.result}」了！再教它「${c.result}」" else "想先教它什么？",31)
+                Words(if(second)"学会「${l.signals.basics.first{it!=c}.result}」了！再教它「${c.result}」" else "想先教它什么？",31)
                 Words(if(second)"换一组不同的动作。它会分辨这两个指令。" else "自己录一组动作。重复做，等它成功三次就学会了。",22,stone)
                 Row(horizontalArrangement=Arrangement.spacedBy(13.dp)){
-                    l.signals.tasks.filter{l.learn[it]!=MASTERY}.forEach{k->
+                    l.signals.basics.filter{l.learn[it]!=MASTERY}.forEach{k->
                         Command("录制「${k.result}」"){p.startLesson(k,true)}
                     }
                 }
@@ -217,12 +308,13 @@ private fun beat(p:Pet):Beat{
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Words(when{
                         rec->"录制「${c.result}」"
-                        busy && !p.settled->if(c==Cue.CLAP)"正在追磷虾" else "正朝你游来"
+                        busy && !p.settled && !l.retrying->"回应「${c.result}」"
                         l.knocking->"叫它回来"
                         else->"练习「${c.result}」"
                     },29)
                     Spacer(Modifier.width(22.dp))
                     if(rec)Words(caption(l.input).ifEmpty{"等待第一个动作"},23,oceanInk)
+                    else if(hidden)Words(caption(l.input).ifEmpty{"还记得「过来」怎么做吗？"},22,stone)
                     else {
                         val code=l.signals.code(c)
                         code.forEachIndexed{i,d->
@@ -231,10 +323,13 @@ private fun beat(p:Pet):Beat{
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Words(if(rec)"${l.input.length} / 4" else "成功 $n / 3",21,stone)
+                    Words(if(rec)"${l.input.length} / 4" else if(n==MASTERY)"已完成 ${l.total(c)} 次" else "成功 $n / 3",21,stone)
                 }
                 val help=when{
+                    conflict!=null && l.input.startsWith(l.signals.code(conflict))->"会先触发「${conflict.result}」，撤销一步再换个动作。"
+                    conflict!=null->"和「${conflict.result}」开头相同，下一步试试不同的动作。"
                     l.feedback.isNotEmpty()->l.feedback
+                    rec && c==Cue.ROLL && !saved->"用左挥或右挥决定翻身方向，也可以任选动作。录好后保存。"
                     rec && saved->"保存新动作会重练这一条，已得互动值保留。"
                     rec->"依次点选或开启手势，录 1 至 4 步，再保存。"
                     busy->"等它完成动作，才会增加互动值。"
@@ -243,31 +338,22 @@ private fun beat(p:Pet):Beat{
                     else->"照着上面的顺序做。智力和心情会影响它是否听从。"
                 }
                 Words(help,21,if(l.feedback.isEmpty())stone else Color(0xFF994529))
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
-                    verticalAlignment=Alignment.CenterVertically){
-                    if(busy)Words(if(p.settled)l.receipt else "等它游到目标…",23,oceanInk)
-                    else{
-                        StrokeKey.entries.forEach{k->
-                            Box(Modifier.weight(1f).height(64.dp).clip(edge).background(oceanInk)
-                                .clickable{p.stroke(k)},contentAlignment=Alignment.Center){Words(k.title,24,parchment)}
-                        }
-                        if(rec)Command("保存动作"){p.bind()}
-                    }
-                }
+                if(busy)Responding(p) else StrokeBar(p,rec && conflict==null && l.input.isNotEmpty())
             }
         }
         Spacer(Modifier.height(9.dp))
         Row(Modifier.clip(edge).background(nightInk.copy(alpha=.95f)),verticalAlignment=Alignment.CenterVertically){
             if(!busy && chosen){
-                Link(if(l.gestureOn)"关闭手势" else if(l.access.isEmpty())"开启手势" else "等待授权",parchment){if(l.access.isEmpty())l.access="hand"}
-                if(l.input.isNotEmpty())Link("撤销一步",parchment){l.input=l.input.dropLast(1);l.feedback=""}
+                InputLinks(l)
+                if(l.knocking)Link(if(hidden)"给点提示" else "藏起提示",parchment){l.showAnswer=hidden}
                 if(rec)Link("取消录制",parchment){
                     l.cancel()
                     if(!p.guided){l.folded=false;l.page=1}
                 }
                 else if(!l.knocking){
+                    if(!p.guided)Link("自由发令",parchment){p.openOrders()}
                     Link("重录",parchment){p.startLesson(c,true)}
-                    Link("安抚它",parchment){l.comfort();l.feedback=l.hint}
+                    Link("安抚它",parchment){l.comfort(training=true);l.feedback=l.hint}
                 }
             }
             if(!chosen && p.guided)Link("试试避墙",parchment){p.toggleWall()}

@@ -8,7 +8,7 @@ import androidx.compose.runtime.*
 import com.ikuka.tide.R
 import kotlin.math.*
 
-internal enum class Mood { NAP, WAKE, ROAM, COME, EAT, REST }
+internal enum class Mood { NAP, WAKE, ROAM, COME, EAT, ROLL, REST }
 internal data class Pose(val x:Float, val y:Float, val z:Float, val yaw:Float, val pitch:Float, val roll:Float)
 private fun ease(t:Float)=t.coerceIn(0f,1f).let {it*it*(3-2*it)}
 internal class Nursery(private val ctx:Context){
@@ -80,17 +80,31 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         !guided || life.singing || life.spell!=null || demoWall!=null ->null
         life.knocking->Cue.WAVE
         life.lesson!=null->life.lesson
-        else->life.signals.tasks.firstOrNull{life.learn[it]!=MASTERY && life.signals.code(it).isNotEmpty()}
-            ?:life.signals.tasks.firstOrNull{life.learn[it]!=MASTERY}
+        else->life.signals.basics.firstOrNull{life.learn[it]!=MASTERY && life.signals.code(it).isNotEmpty()}
+            ?:life.signals.basics.firstOrNull{life.learn[it]!=MASTERY}
     }
     val practicing get()=targetCue!=null && mood==Mood.ROAM
-    val tested get()=life.signals.tasks.all{life.learn[it]==MASTERY} && life.windowCalls>0
+    val tested get()=life.signals.basics.all{life.learn[it]==MASTERY} && life.windowCalls>0
     val training get()=if(guided&&practicing)targetCue else life.lesson
+    var turning by mutableStateOf(false)
+        private set
+    fun openOrders(){
+        if(guided || catalog || farewell || replaying || mood!=Mood.ROAM || life.singing ||
+            life.spell!=null || life.signals.known.isEmpty())return
+        if(life.knocking && life.signals.code(Cue.WAVE).isNotEmpty()){
+            startLesson(Cue.WAVE,false)
+            return
+        }
+        roamingWide=false
+        life.apply{cancel();endTrip();freeOrders=true;folded=true;quiet=false;hint=""}
+    }
     fun startLesson(c:Cue,record:Boolean){
         if(mood!=Mood.ROAM || catalog || life.singing || life.spell!=null)return
         if(!life.knocking || c!=Cue.WAVE)life.endTrip()
         life.cancel()
+        roamingWide=false
         life.lesson=c
+        life.quiet=false
         life.recording=record || life.signals.code(c).isEmpty()
         life.hint=""
         life.folded=true
@@ -99,56 +113,75 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         val c=life.lesson?:return
         if(!life.recording)return
         val s=life.input
+        val previous=life.signals.code(c)
         if(!life.signals.bind(c,s)){
             val other=life.signals.conflict(c,s)
             life.feedback=if(other==null)"先做 1 至 4 个动作" else "与「${other.result}」开头冲突，请换一组"
             return
         }
+        if(previous!=s)life.visits.replaced(c)
         life.recording=false;life.input="";life.feedback="已保存。现在照着做，让它试一次"
         life.save()
     }
-    fun stroke(key:StrokeKey,hand:Site?=null){
+    fun stroke(key:StrokeKey,hand:Site?=null,tracked:Boolean=false){
         val l=life
-        if(!canInput || l.current<nextTry)return
+        if(invite && settled && invitation?.wish?.cue!=null)reply()
+        if(!canInput)return
         if(l.recording){
             if(l.input.length==4){l.feedback="已经录满四步，可以保存或撤销";return}
             l.input+=key.digit;l.feedback=""
             return
         }
+        if(!tracked)l.handDeadline=-1f
         val seq=l.input+key.digit
         val c=training
-        val candidates=l.signals.tasks.filter{(c==null || c==it) && l.signals.code(it).startsWith(seq)}
+        val candidates=l.signals.known.filter{(c==null || c==it) && l.signals.code(it).startsWith(seq)}
         l.feedback=""
         if(candidates.isEmpty()){
-            l.input="";l.feedback="动作对不上，按顺序从头再来"
+            val other=l.signals.known.firstOrNull{l.signals.code(it)==seq}
+            if(tracked)l.clearInput()
+            l.feedback=when{
+                other!=null->"这是「${other.result}」的动作，试试「${c?.result}」"
+                l.input.isNotEmpty()->"刚才那一步没对上，从第 ${l.input.length+1} 步继续"
+                l.freeOrders->"没认出这个动作，点「看口令」回忆一下"
+                else->"动作没对上，再试一次"
+            }
             if(c==null)l.note(l.feedback)
             return
         }
         val match=candidates.firstOrNull{l.signals.code(it)==seq}
-        if(match==null){l.input=seq;return}
-        l.input=""
+        if(match==null){
+            l.input=seq
+            l.handDeadline=if(tracked)l.current+2f else -1f
+            return
+        }
+        l.clearInput()
         issue(match,hand)
     }
-    val canInput get()=life.admitted && !catalog && !farewell && !replaying && demoWall==null &&
-        mood==Mood.ROAM && life.spell==null && !life.singing && !life.quiet &&
+    val canInput get()=!life.retrying && life.admitted && !catalog && !farewell && !replaying && demoWall==null &&
+        (mood==Mood.ROAM || settled && invitation?.wish?.cue!=null) && life.spell==null && !life.singing && !life.quiet &&
         (!guided || practicing && (life.lesson!=null || life.signals.code(targetCue!!).isNotEmpty())) &&
         (life.folded || life.lesson!=null)
     private fun issue(c:Cue,hand:Site?){
         val l=life
         handSite=null
-        if(l.g.sick && c==Cue.WAVE){l.feedback="它有点虚弱，先喂食或哄睡";l.note(l.feedback);return}
+        if(l.g.sick && c!=Cue.CLAP){l.feedback="它有点虚弱，先喂食或哄睡";l.note(l.feedback);return}
         if(c==Cue.CLAP && l.hunger<10 && !(guided && l.learn[c]!=MASTERY)){
             l.feedback="它吃饱了，等饿了再练开饭";l.note(l.feedback);return
         }
-        if(!l.obey(c,roll())){nextTry=l.current+.65f;return}
-        val next=if(c==Cue.WAVE)Mood.COME else Mood.EAT
+        if(!l.obey(c,roll())){
+            if(l.freeOrders)l.feedback="认出「${c.result}」了，"+l.feedback
+            nextTry=l.current+.65f;l.retrying=true
+            return
+        }
+        val next=when(c){Cue.WAVE->Mood.COME;Cue.CLAP->Mood.EAT;Cue.ROLL->Mood.ROLL}
         if(c==Cue.WAVE)handSite=hand
         val window=l.knocking
-        action(next)
+        if(next==Mood.ROLL){l.endTrip();enter(next)} else action(next)
         if(mood==next){
             if(guided && !window)l.lesson=c
             pendingCue=c;fromWindow=window && c==Cue.WAVE;responding=c==Cue.WAVE
-            l.feedback=""
+            l.feedback="听懂了「${c.result}」"
         }
     }
     private var knockAt=0f
@@ -240,14 +273,41 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     private var diveAllowance=0f
     fun ahead(d:Float,y:Float,x:Float=0f)=Site(view.x+d*sin(faceYaw)+x*cos(faceYaw),view.y+y,view.z-d*cos(faceYaw)+x*sin(faceYaw))
     var settled by mutableStateOf(false)
-    private var asked=false
     val canTouch get()=mood==Mood.ROAM || (mood==Mood.COME && settled)
     private var nextSong=16f
     private var interval=0f
     private var glow=0f
     var ring=0f
-    var invite by mutableStateOf(false)
-    private var nextInvite=32f
+    val invitation get()=life.visits.offer
+    val invite get()=invitation!=null
+    private var waitTime=0f
+    private var invitationSpot:Site?=null
+    var checkingIn by mutableStateOf(false)
+        private set
+    fun later(){
+        if(!invite)return
+        life.visits.finish(life,false)
+        life.note("它甩甩尾巴，自己去玩了",2.4f)
+        enter(Mood.ROAM)
+    }
+    fun reply(){
+        val w=invitation?.wish?:return
+        if(!settled)return
+        life.hint=""
+        when(w){
+            Wish.CHEEK->{
+                life.visits.finish(life,true)
+                life.comfort()
+            }
+            Wish.DUET->song()
+            else->{
+                invitationSpot=target
+                enter(Mood.ROAM)
+                if(w==Wish.FOOD)action(Mood.EAT) else startLesson(w.cue!!,false)
+                life.visits.finish(life,true)
+            }
+        }
+    }
     private var realm:Spell?=null
     private var garden=Site(0f,0f,0f)
     val duet=Duet(memory)
@@ -263,7 +323,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         backToCard=farewell
         farewell=false;confirm=false
         life.apply{cancel();endTrip();quiet=false;folded=true;hint=""}
-        replaying=true;sung=0;replayTime=-.45f;invite=false
+        replaying=true;sung=0;replayTime=-.45f;life.visits.finish(life,false)
         if(mood==Mood.ROAM)action(Mood.COME)
     }
     fun stopReplay(){
@@ -285,7 +345,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     fun song(){
         if(mood==Mood.COME && (invite || settled)){
             life.folded=true;life.quiet=false;life.cancel()
-            invite=false
+            life.visits.finish(life,invitation?.wish==Wish.DUET)
             life.apply {singing=true;beats=0;finish=false;waiting=false;hint=""}
             interval=.6f
             return
@@ -296,6 +356,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         action(Mood.COME)
     }
     fun silence(){
+        life.visits.forgetReply()
         life.apply { singing=false;waiting=false;finish=false;hint="" }
         glow=0f;ring=0f
     }
@@ -325,6 +386,8 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
     private var softNod=0f
     private var softRoll=0f
     private var softEye=1f-curl
+    private var nextBlink=2.7f
+    private var blinkAge=1f
     private var atRest=0f
     private fun updatePose(nod:Float=0f){
         val s=scale
@@ -365,6 +428,8 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
             mood==Mood.NAP->action(Mood.WAKE)
             !canTouch->return
             life.recording->return
+            invite && invitation?.wish==Wish.CHEEK->reply()
+            invite->return
             !guided->life.head()
             life.calls>0 && !life.touched && targetCue==null->{
                 if(!firstPat){
@@ -393,18 +458,22 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         enter(to)
     }
     private fun enter(next:Mood){
-        life.input=""
+        life.clearInput()
+        turning=false
         pendingCue=null
         fromWindow=false
         mood=next
-        if(next!=Mood.COME)invite=false
+        checkingIn=false;waitTime=0f
         settled=false
         arrivedAt=-1f
         val s=scale
         target=when(next){
-            Mood.COME->if(life.singing || invite || replaying)swim.stage(length,ahead(.745f*s,-.07f),faceYaw)
+            Mood.COME->if(invite)swim.stage(length,ahead(invitation!!.distance*s,-.035f),faceYaw)
+                else if(life.singing || replaying)swim.stage(length,ahead(.745f*s,-.07f),faceYaw)
                 else handSite?.let{it.copy(y=it.y.coerceIn(view.y-.35f,view.y+.03f))}
                     ?:swim.stage(length,ahead((if(life.interaction>=20).68f else .78f)*s,-.045f,-.07f*s),faceYaw)
+            Mood.ROLL->if(life.visits.waitingFor==Cue.ROLL && bearing.isEmpty() && invitationSpot!=null)
+                invitationSpot else swim.stage(length,ahead(.91f*s,.025f),faceYaw)
             Mood.EAT->ahead(.895f*s,-.06f,-.032f*s)
             Mood.REST->ahead(.96f*s,-.075f)
             else->null
@@ -418,7 +487,7 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 play(drop,.65f)
 
             }
-            Mood.ROAM -> {nextSong=clock+17f;nextInvite=clock+36f+clock%17f;responding=false}
+            Mood.ROAM -> {nextSong=clock+17f;responding=false}
             Mood.NAP -> life.slept()
             else -> {}
         }
@@ -428,6 +497,11 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         waterline=if(catalog || clock==0f)view.y else waterline+(view.y-waterline)*(1f-exp(-dt*1.8f))
         if(catalog)return
         clock+=dt
+        if(life.retrying && life.current>=nextTry)life.retrying=false
+        if(life.handDeadline>=0 && life.current>=life.handDeadline){
+            life.clearInput()
+            life.feedback="动作间隔有点长，从第一步再来"
+        }
         if(mood!=Mood.NAP)life.advance(dt)
         if(life.admitted)life.tick(dt,mood==Mood.ROAM && !farewell && demoWall==null,guided)
         bite=0f
@@ -438,8 +512,11 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         food=0f
         joy=0f
         val t=age
-        val blink=1f-exp(-((clock%6.8f-4.8f)*13f).pow(2))
-        eye=blink
+        if(clock>=nextBlink){
+            blinkAge=0f
+            nextBlink=clock+3.6f+2.9f*(1f+sin(clock*1.27f))+.01f*life.vigilant
+        }else blinkAge+=dt
+        eye=1f-ease(blinkAge/.075f)*(1f-ease((blinkAge-.094f)/.142f))
         val s=scale
         var nod=.057f*sin(clock*1.4f+.4f)
         val l=life
@@ -476,6 +553,10 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 visitGoal=mark?.let{Site(it.x,min(it.y+.10f,view.y+.15f),it.z)}
             }
             if(mark!=null)goal=visitGoal
+            // Stay where the invitation was made while the player recalls
+            // their sequence. A matching trick can then start right here.
+            if(l.visits.waitingFor!=null && l.visits.waitingFor==l.lesson && !l.recording)
+                goal=invitationSpot
             if(l.patTime>0f && mark==null){
                 if(stop==null){stop=Site(swim.x,swim.y,swim.z);play(close,.43f)}
                 goal=stop
@@ -483,22 +564,16 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 nod=.14f*sin(l.patTime*4)
                 bank+=.26f*sin(l.patTime*3)
             }else stop=null
-            if(demoWall==null && !l.g.sick && !l.quiet && l.hunger>=75 && !asked && t>5f && l.lesson==null && goal==null && magic==null){
-                asked=true
-                l.note("它轻声叫你，肚子有点饿了")
-                play(call,.43f,1.06f)
-                action(Mood.COME)
-                return
-            }
-            if(l.hunger<75)asked=false
-            if(demoWall==null && !guided && !farewell && !l.g.sick && (!l.fast || l.chorus) && clock>nextInvite && !wide && !l.quiet && l.folded && l.lesson==null &&
-                magic==null && goal==null && l.hunger<75 && l.hint.isEmpty()){
-                invite=true
-                nextInvite=clock+68f
+            val available=l.admitted && !guided && !farewell && !replaying && demoWall==null &&
+                !l.g.sick && !l.quiet && !wide && l.folded && !l.freeOrders && l.lesson==null &&
+                l.input.isEmpty() && !l.retrying && l.patTime<=0f && !l.scanning && l.access.isEmpty() &&
+                magic==null && goal==null && l.hint.isEmpty() && !l.singing && l.visit==null
+            if(l.visits.step(l,dt,available)){
                 action(Mood.COME)
                 return
             }
         }
+        if(mood!=Mood.ROAM)l.visits.step(l,dt,false)
         if(l.knocking && clock>=knockAt){
             knockAt=clock+2.2f;play(drop,.7f,.7f)
         }
@@ -514,7 +589,9 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
             val pulse=.5f+.5f*cos(clock*1.1f-.7f+.68f*sin(clock*.73f))
             val pace=when{
                 goal==null->expression.cruiseSpeed*(.15f+.159f*pulse)*(.60f+l.energy*.004f+l.g.motion*.001f)
+                invite->(.39f+.0017f*l.energy+.005f*l.g.style).coerceIn(.32f,.63f)
                 mood==Mood.COME && known->.51f+l.g.brain*.0018f+.0018f*min(l.interaction,50)
+                mood==Mood.ROLL->.59f
                 mood==Mood.EAT->.51f
                 else->.425f
             }
@@ -574,7 +651,11 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                 }
                 if(swim.arrived && !settled){
                     settled=true
-                    if(invite){play(call,.5f,1.1f);l.note("它在哼歌，想和你一起唱",5f)}
+                    if(invite){
+                        val offer=invitation!!
+                        play(if(offer.wish==Wish.CHEEK)close else call,.43f,.88f+.002f*l.happy)
+                        l.note(offer.reason,offer.patience)
+                    }
                     else play(close,.73f,if(eat) 1.15f else 1f)
                     if(eat){
                         life.meal(pendingCue==Cue.CLAP && life.learn[Cue.CLAP]!=MASTERY)
@@ -616,8 +697,25 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
                     nod+=.115f*sin(3.14f*ring)
                     bite=.37f*sin(3.14f*ring)
                 }else ring=0f
+                if(invite && settled){
+                    waitTime+=dt
+                    val limit=invitation!!.patience
+                    checkingIn=waitTime>limit*.53f
+                    if(waitTime>=limit)later()
+                }
                 val awaitingTouch=guided && !eat && (responding || l.calls>0 && !l.touched && targetCue==null)
-                if(mood!=Mood.ROAM && !replaying && !l.singing && !awaitingTouch && after>(if(eat)1.22f else if(l.lesson!=null || guided && targetCue!=null)1.35f else if(invite)6.5f else if(l.fast && !l.touched)10f else if(l.g.style>=5)5.2f else 3.6f) && l.patTime<=0f) enter(Mood.ROAM)
+                if(mood!=Mood.ROAM && !invite && !replaying && !l.singing && !awaitingTouch && after>(if(eat)1.22f else if(l.freeOrders || l.lesson!=null || guided && targetCue!=null)1.35f else if(l.fast && !l.touched)10f else if(l.g.style>=5)5.2f else 3.6f) && l.patTime<=0f) enter(Mood.ROAM)
+            }
+            Mood.ROLL -> {
+                if(!turning && swim.arrived){
+                    val side=l.signals.code(Cue.ROLL).firstOrNull{it=='2' || it=='3'}
+                    turning=expression.startTurn(when(side){'2'->-1f;'3'->1f;else->0f})
+                    if(turning)play(drop,.38f,1.24f)
+                }else if(turning && expression.turnFinished){
+                    if(pendingCue==Cue.ROLL)l.completed(Cue.ROLL,false)
+                    play(close,.53f,1.1f)
+                    enter(Mood.ROAM)
+                }
             }
             Mood.REST -> if(swim.arrived){
                 val rest=t-arrivedAt
@@ -635,9 +733,9 @@ internal class Pet(context:Context,private val memory:android.content.SharedPref
         nod+=expression.nod
         val effort=(if(active)swim.speed/s else 0f).coerceIn(0f,.6f)
         atRest+=((if(swim.arrived || mood==Mood.NAP)1f else 0f)-atRest)*(1f-exp(-dt*3f))
-        phase+=dt*(1.62f+3.80f*effort+1.3f*expression.kick+.39f*sin(clock*.95f))
+        phase+=dt*(1.62f-.46f*atRest+3.80f*effort+1.3f*expression.kick+.39f*sin(clock*.95f))
         val glide=(.63f+.37f*ease(.5f+.54f*sin(clock*1.66f)))*(if(l.patTime>0f || l.curious>0f).53f else 1f)
-        stroke+=((.105f*curl+(1f-curl)*((.45f+1.21f*effort)*glide+expression.kick).coerceIn(.1f,1.52f))-stroke)*(1f-exp(-dt*4f))
+        stroke+=((.105f*curl+(1f-curl)*((.45f-.22f*atRest+1.21f*effort)*glide+expression.kick).coerceIn(.1f,1.52f))-stroke)*(1f-exp(-dt*4f))
         bank+=swim.lean*.82f
         softNod+=(nod-softNod)*(1f-exp(-dt*7f))
         softRoll+=(bank-softRoll)*(1f-exp(-dt*5f));bank=softRoll

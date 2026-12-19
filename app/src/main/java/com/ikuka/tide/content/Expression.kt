@@ -7,6 +7,7 @@ import kotlin.math.*
 internal enum class Act(val duration:Float){
     FLOAT(4.8f), SOUND(4.35f), SURFACE(3.8f), BANK(4.3f), COAST(4.8f),
     LISTEN(2.25f), CHECK(2.2f), RECOGNISE(2f), THANK(1.8f), SALUTE(2.1f),
+    NOTICE(1.35f), PRESS(3.2f), OFFER(2.8f), HOVER(3.6f), ASK(2.4f),
     SPIRAL(2.65f), BRAKE(2.3f), TURN_CHEEK(2.7f), PRESENT(2.5f),
     LEAN(2.1f), RUB(2.25f), ROLL_OVER(2.6f), GULP(1.35f), SCOOP(1.5f),
     LOW(1.6f), HIGH(1.55f), TRILL(1.8f), LEAVE(1.9f), STRETCH(2.65f), PEEK(2.1f)
@@ -52,6 +53,14 @@ internal class Expression {
     private var previous=Mood.NAP
     private var oldTraining=-1
     private var refusals=0
+    private var wasLooking=false
+    private var checked=false
+    private var turningSide=1f
+    private var tempo=1f
+    private val left=Follower(9f)
+    private val right=Follower(8.4f)
+    private val follow=Follower(6f)
+    var leftFin=0f;var rightFin=0f;var attention=0f
     private var t=0f
     private val rise=Follower(13f)
     private val drift=Follower(10f)
@@ -71,8 +80,17 @@ internal class Expression {
         Act.SPIRAL->1.18f;else->1f
     }
     private fun begin(next:Act){
-        act=next;elapsed=0f
-        if(next==Act.SPIRAL && spin>2.7f){spin=0f;spinDir=side}
+        act=next;elapsed=0f;turningSide=side
+        tempo=if(next==Act.SPIRAL)1f else .98f+.07f*sin(t*1.37f)
+        if(next==Act.SPIRAL && turnFinished){spin=0f;spinDir=side}
+    }
+    // A commanded turn waits for any previous tail follow-through to finish.
+    val turnFinished get()=spin>=Act.SPIRAL.duration
+    fun startTurn(direction:Float):Boolean{
+        if(!turnFinished)return false
+        begin(Act.SPIRAL)
+        spinDir=if(direction==0f)side else direction
+        return true
     }
     fun step(p:Pet,dt:Float){
         val l=p.life
@@ -86,8 +104,15 @@ internal class Expression {
         val moving=p.mood==Mood.ROAM
         val facing=cos(p.swim.yaw+p.faceYaw)
         if(abs(facing)>.25f && elapsed>.4f && !pat)side=if(facing>0)1f else -1f
+        val looking=l.visits.watching
+        val offer=p.invitation
+        val toward=atan2(p.view.z-p.swim.z,p.swim.x-p.view.x)
+        val offset=wrap(toward-p.swim.yaw).coerceIn(-1.2f,1.2f)
+        attention=follow.step(if(looking || offer!=null)offset*(if(resting).27f else .19f) else 0f,dt)
         val friendly=l.g.bond>=31 || l.g.style>=4
         when{
+            p.mood==Mood.ROLL && p.turning->Unit
+            looking && !wasLooking->begin(Act.NOTICE)
             p.replaying && p.sung>previousNote->begin(when(p.sung){1->Act.LOW;2->Act.HIGH;else->Act.TRILL})
             p.firstPat && !wasPetted->begin(Act.TURN_CHEEK)
             p.mood==Mood.WAKE && previous!=Mood.WAKE ->begin(Act.STRETCH)
@@ -100,11 +125,23 @@ internal class Expression {
             }
             l.refusal!=refusals ->begin(if(l.happy<50)Act.LEAVE else if(l.g.brain<40)Act.LISTEN else Act.CHECK)
             training>oldTraining && oldTraining>=0 ->begin(when(training%3){
-                1->Act.THANK;2->Act.SALUTE;else->Act.SPIRAL
+                1->Act.THANK;2->Act.SALUTE;else->Act.RECOGNISE
             })
             sea && !wasSea->begin(Act.SPIRAL)
             window && !wasAtWindow->begin(Act.PEEK)
             l.waiting && !wasWaiting->begin(when(l.beats){0->Act.LOW;1->Act.HIGH;else->Act.TRILL})
+            offer!=null && resting && (!wasStill || (p.checkingIn && !checked) || elapsed>act.duration)->{
+                val pick=when{
+                    p.checkingIn && !checked->Act.ASK
+                    wasStill->if(act==Act.HOVER)Act.LISTEN else Act.HOVER
+                    offer.wish==Wish.CHEEK->Act.PRESS
+                    offer.wish==Wish.DUET->Act.LOW
+                    offer.wish==Wish.TURN->Act.OFFER
+                    offer.wish==Wish.RETURN->Act.PEEK
+                    else->Act.SCOOP
+                }
+                begin(pick)
+            }
             resting && !wasStill && eating->begin(if(feeding++%2==0)Act.GULP else Act.SCOOP)
             resting && !wasStill && p.mood==Mood.COME->{
                 if(arrivals==0)arrivalOffset=if(friendly)1 else 0
@@ -113,6 +150,8 @@ internal class Expression {
                 }
                 begin(pick)
             }
+            moving && l.visits.waitingFor!=null && (previous!=Mood.ROAM || elapsed>act.duration)->
+                begin(if(previous!=Mood.ROAM || act==Act.HOVER)Act.LISTEN else Act.HOVER)
             moving && previous!=Mood.ROAM && previous!=Mood.WAKE && !pat->begin(Act.LEAVE)
             moving && !learning && !window && !pat && elapsed>act.duration->{
                 val sequence=if(sea)deep else if(friendly)close else wild
@@ -124,7 +163,8 @@ internal class Expression {
         previousNote=p.sung;wasPetted=p.firstPat
         wasTouching=pat;wasStill=resting && !moving;previous=p.mood;oldTraining=training
         wasAtWindow=window;refusals=l.refusal;wasWaiting=l.waiting;wasSea=sea
-        elapsed+=dt;t+=dt;spin+=dt
+        wasLooking=looking;checked=p.checkingIn
+        elapsed+=dt*tempo;t+=dt;spin+=dt
         val u=(elapsed/act.duration).coerceAtMost(1f)
         val a=sin(PI.toFloat()*u).coerceAtLeast(0f)
         val b=sin(2f*PI.toFloat()*u)*a
@@ -135,6 +175,11 @@ internal class Expression {
         var shoulder=0f;var flap=0f;var stroke=0f;var lid=0f
         mouth=0f
         when(act){
+            Act.NOTICE->{chin=.18f*e;shoulder=.21f*a;stroke=-.48f*e+.40f*f;flap=-.3f*v;lid=.43f*e}
+            Act.PRESS->{chin=.14f*e;forward=.058f*a;x=.038f*b;shoulder=-.57f*v;yaw=.28f*e;lid=.68f*f;flap=-.41f*v}
+            Act.OFFER->{shoulder=1.13f*e-.41f*f;flap=.57f*f;chin=.19f*a;stroke=.34f*e;y=.068f*v}
+            Act.HOVER->{forward=.021f*b;chin=.084f*b;flap=.17f*b;shoulder=.15f*b;lid=.82f*bell(u,.59f,.045f)}
+            Act.ASK->{forward=.043f*e;chin=.19f*e-.07f*f;shoulder=.34f*f;flap=-.46f*f;stroke=.24f*e}
             Act.FLOAT->{y=.048f*a;chin=.13f*b;shoulder=.17f*b}
             Act.SOUND->{y=-.116f*v;chin=-.36f*b;flap=.38f*a;stroke=.58f*e}
             Act.SURFACE->{y=.114f*v;chin=.39f*b;stroke=.48f*e;flap=-.49f*f}
@@ -164,12 +209,18 @@ internal class Expression {
         val hold=if(resting && !eating)1f else 0f
         val awake=if(p.mood==Mood.NAP || p.mood==Mood.REST)0f else 1f
         lift=rise.step((y+hold*.026f*sin(2.28f*t))*awake,dt)
-        lateral=drift.step(x*side*awake,dt)
+        lateral=drift.step(x*turningSide*awake,dt)
         front=surge.step((forward+hold*.019f*cos(t*1.61f))*awake,dt)
         nod=pitch.step((chin+hold*.11f*sin(t*2.15f))*awake,dt)
-        bend=turn.step((yaw*side+hold*.115f*sin(t*1.9f))*awake,dt)
-        bank=roll.step(shoulder*side*awake,dt)
-        fan=fins.step(flap*awake,dt)
+        bend=turn.step((yaw*turningSide+attention+hold*.072f*sin(t*1.9f))*awake,dt)
+        bank=roll.step(shoulder*turningSide*awake,dt)
+        val speed=p.swim.speed/p.scale
+        val braking=if(!moving && !resting && (p.mood==Mood.COME || eating || p.mood==Mood.ROLL))
+            smooth((.39f-speed)/.30f)*smooth(p.swim.tailRelax*4.5f) else 0f
+        fan=fins.step((flap+.27f*braking)*awake,dt)
+        val rudder=(p.swim.lean*.74f+attention*.53f+bank*.16f).coerceIn(-.46f,.46f)
+        leftFin=left.step((rudder+.058f*sin(t*1.68f+.4f))*awake,dt)
+        rightFin=right.step((-rudder+.047f*sin(t*1.34f-.9f))*awake,dt)
         kick=push.step(stroke*awake,dt)
         closed=look.step(lid*awake,dt)
         spiral=6.2831853f*spinDir*smooth(spin/2.18f)

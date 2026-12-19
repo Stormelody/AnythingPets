@@ -105,6 +105,7 @@ private fun status(p:Pet):String{
         Mood.NAP->"正在做梦"
         Mood.WAKE->"刚刚睡醒"
         Mood.COME->if(p.settled && l.touched && l.g.windows>0 && !l.chorus)"试试鲸歌" else if(p.settled)"连摸两下它的头" else "听见你了"
+        Mood.ROLL->if(p.turning)"正在翻身" else "准备翻身"
         Mood.REST->"准备睡觉"
         Mood.EAT->if(p.settled)"吃到啦" else "闻到了食物"
         Mood.ROAM->l.visit?.let{if(l.onSite)it.verb else "游向"+it.title}?:when{
@@ -124,9 +125,10 @@ private fun status(p:Pet):String{
     val hint=when{
         l.spell!=null->""
         l.singing->when{l.finish->"坐稳后去看海   ·   可随时恢复房间";!p.settled->"它正游过来，等它唱第一声";l.waiting->"光圈亮起了，点小蓝鲸回应它";else->"听，它要唱了"}
+        p.invite->if(p.settled)p.invitation!!.reason else if(l.happy<46)"它慢慢朝你游了过来" else "它看见你了，正往这边游"
         nap->if(l.cm==30)"蜷成一团的小蓝鲸睡着了" else "小蓝鲸睡得很香"
         p.mood==Mood.WAKE->"你好，小家伙"
-        l.knocking->"它在敲窗，点上方的「接它回家」"
+        l.knocking->if(l.signals.code(Cue.WAVE).isEmpty())"它在敲窗，点上方的「接它回家」" else "它在敲窗，做出「过来」的动作试试"
         l.g.sick->"它没力气了，喂食或让它睡一觉"
         l.hint.isNotEmpty()->l.hint
         l.fast && idle && l.visit==null->when{
@@ -163,6 +165,17 @@ private fun status(p:Pet):String{
                     Label("  "+l.spell!!.title,aqua)
                     Key(if(l.preview)"结束预览" else "恢复房间",true){l.clearSpell();l.folded=l.page!=3}
                 }
+                p.invite->{
+                    val offer=p.invitation!!
+                    Crest()
+                    Column{
+                        Label(l.g.temperament+"   ·   心情 "+l.happy,aqua,17)
+                        Label(if(!p.settled)"朝你游来" else if(p.checkingIn)"还在等你" else "想和你玩",Color.White,20)
+                    }
+                    Key(offer.wish.reply,true,p.settled){p.reply()}
+                    Key("等会儿"){p.later()}
+                    Key("静静看"){p.later();l.quiet=true}
+                }
                 p.demoWall!=null->{Crest();Label("虚拟测试墙",aqua);Key("移除测试墙",true){p.toggleWall()}}
                 nap->{Crest();Key("轻轻唤醒",true){p.touch()};Key("图鉴"){p.catalog=true}}
                 l.quiet->{Key("陪伴",icon=0){l.quiet=false}}
@@ -172,9 +185,10 @@ private fun status(p:Pet):String{
                     Column(Modifier.width(148.dp)){Label("互动值 ${l.interaction}",gold,21);Label(status(p),aqua,17)}
                     if((p.settled && p.canTouch) || (idle && l.fast && l.g.recall && !l.touched && l.visit==null))Key("摸摸头",true,icon=0){l.head()}
                     else if(p.roamingWide) Key("过来",true,idle,5){p.action(Mood.COME)}
+                    else if(l.signals.known.isNotEmpty())Key("自由发令",true,idle,5){p.openOrders()}
                     else Key("训练",true,idle,5){l.page=1;l.folded=false}
                     Key(if(l.hunger<10)"吃饱了" else "喂食",enabled=idle && l.hunger>=10,icon=6){p.action(Mood.EAT)}
-                    Key("鲸歌",primary=p.invite && p.settled || l.fast && l.g.windows>0 && !l.chorus,enabled=idle || p.invite || p.canTouch,icon=1){p.song()}
+                    Key("鲸歌",primary=l.fast && l.g.windows>0 && !l.chorus,enabled=idle || p.canTouch,icon=1){p.song()}
                     Key("手账",icon=4){l.page=0;l.folded=false}
                 }
             }
@@ -196,11 +210,13 @@ private fun status(p:Pet):String{
         Key("晚安",enabled=idle){l.folded=true;p.action(Mood.REST)}
     }
     Label("智力 ${l.g.brain}    亲密 ${l.g.bond}    健康 ${l.g.hp}    运动探索 ${l.g.motion}    ·    ${l.g.temperament}",aqua,19)
+    val liked=l.visits.favorite(l)
     val next=Spell.entries.firstOrNull{l.cm<it.size||l.power<it.need}
     Label(when{
         l.g.sick->"它有些虚弱，选「晚安」让它睡一觉。"
         l.hunger>74->"它饿了，收起手账给它喂一点小鱼吧。"
         l.happy<38->"它在等你陪伴，连摸两下头试试。"
+        liked!=null->"常练「${liked.result}」    ·    回应邀请 ${l.visits.answered} 次    ·    收起手账，等它来找你"
         next!=null->"下一站  ·  "+next.title+"     "+next.size+" cm   /   神力 "+next.need
         else->"它已经长大了，去成长神力里开启环绕海景。"
     },mist,19)
@@ -212,19 +228,21 @@ private fun status(p:Pet):String{
         val n=l.learn[k]?:0
         val saved=l.signals.code(k).isNotEmpty()
         Line(9){
-            Glyph(if(k==Cue.WAVE)5 else 6,aqua)
+            Glyph(when(k){Cue.WAVE->5;Cue.CLAP->6;Cue.ROLL->3},aqua)
             Column{
-                Label(k.result+"   "+if(n==MASTERY)"已掌握" else "成功 $n / 3",Color.White,21)
+                Label(k.result+"   "+if(n==MASTERY)"已掌握   ·   ${l.total(k)} 次" else if(saved)"成功 $n / 3" else if(k==Cue.ROLL)"选修" else "",Color.White,21)
                 Label(l.signals.name(k),mist,17)
             }
             Spacer(Modifier.weight(1f))
-            if(saved)Key(if(n==MASTERY)"发令" else "练习",true,idle){p.startLesson(k,false)}
+            if(saved)Key("练习",false,idle){p.startLesson(k,false)}
             Key(if(saved)"重录" else "录动作",!saved,idle){p.startLesson(k,true)}
         }
     }
     Line{
         Key(if(l.gestureOn)"关闭手势" else "开启手势",enabled=l.access.isEmpty()){l.access="hand"}
-        Label("互动 ${l.interaction}    ·    过来 ${l.calls} 次    ·    开饭 ${l.mealsOnCue} 次",gold,19)
+        Spacer(Modifier.weight(1f))
+        Label("互动值 ${l.interaction}",gold,19)
+        Key("自由发令",true,idle && l.signals.known.isNotEmpty()){p.openOrders()}
     }
 }
 @Composable private fun Room(p:Pet){
@@ -311,6 +329,7 @@ private fun status(p:Pet):String{
         else if(!l.admitted)Birth(n)
         else if(pet.replaying)SongMemory(pet)
         else if(pet.farewell)Afterglow(n)
+        else if(l.freeOrders)FreeOrders(pet)
         else if(!pet.guided && l.lesson!=null)Practice(pet)
         else if(pet.guided)WalkingTour(n)
         else if(l.folded)Ribbon(pet)
@@ -357,7 +376,7 @@ private fun status(p:Pet):String{
         if(l.visit==Place.WINDOW)Column(Modifier.clip(card).background(glass).border(1.dp,aqua,card).padding(15.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(9.dp)){
             Label(if(l.knocking)"咚、咚。它想回来了" else "窗边  ·  等它游过来",aqua,20)
-            if(!p.guided)Key(if(l.learn[Cue.WAVE]==3)"召回训练" else "接它回家",true,l.knocking,2){if(l.learn[Cue.WAVE]==3)p.startLesson(Cue.WAVE,false) else l.greet()}
+            if(!p.guided)Key(if(l.signals.code(Cue.WAVE).isNotEmpty())"召回训练" else "接它回家",true,l.knocking,2){if(l.signals.code(Cue.WAVE).isNotEmpty())p.startLesson(Cue.WAVE,false) else l.greet()}
         }
     }
 }
@@ -366,9 +385,10 @@ private fun status(p:Pet):String{
 @Composable internal fun EchoWindow(p:Pet){
     val l=p.life
     Box(Modifier.size(320.dp,152.dp),contentAlignment=Alignment.Center){
-        val cue=p.training?:return@Box
+        val cue=p.training
+        if(cue==null && !l.freeOrders)return@Box
         Column(Modifier.clip(card).background(glass).padding(15.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Label(if(l.recording)"正在录制" else "正在辨认 · ${cue.result}",gold,20)
+            Label(if(l.recording)"正在录制" else if(cue==null)"自由发令" else "正在辨认 · ${cue.result}",gold,20)
             Label(l.handStatus,aqua,19)
             Label(caption(l.input).ifEmpty{"单手挥动，双手拍手"},mist,18)
         }
