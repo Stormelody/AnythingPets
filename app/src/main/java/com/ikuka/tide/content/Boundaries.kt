@@ -3,11 +3,26 @@ package com.ikuka.tide.content
 import kotlin.math.*
 
 /** Inward unit normal, in the same gravity-aligned metres as Swim. A plane
- * bounds the whole swim area, including its openings. Never infer a way
- * through a window, or assume the unscanned side of a wall is accessible. */
+ * bounds the swim area, including doors and windows. */
 internal class Barrier private constructor(val kind:String,val nx:Float,val ny:Float,val nz:Float,val plane:Float){
     fun gap(x:Float,y:Float,z:Float)=nx*x+ny*y+nz*z-plane
     companion object{
+        // A short wall in an alcove should not slice the entire room in two.
+        // At a remote end of a wall, separate the viewer from the complete
+        // horizontal segment using its closest point. Retain an infinite
+        // half-space for the solver, including the ends and all openings.
+        fun segment(kind:String,at:Site,normal:Site,inside:Site,halfWidth:Float):Barrier?{
+            val length=hypot(normal.x,normal.z)
+            if(!halfWidth.isFinite() || halfWidth<.025f || length<.001f)
+                return from(kind,at,normal,inside)
+            val tx=-normal.z/length
+            val tz=normal.x/length
+            val along=(inside.x-at.x)*tx+(inside.z-at.z)*tz
+            if(abs(along)<=halfWidth)return from(kind,at,normal,inside)
+            val end=halfWidth*sign(along)
+            val edge=Site(at.x+end*tx,at.y,at.z+end*tz)
+            return from(kind,edge,Site(inside.x-edge.x,0f,inside.z-edge.z),inside)
+        }
         fun from(kind:String,at:Site,normal:Site,inside:Site):Barrier?{
             val len=sqrt(normal.x*normal.x+normal.y*normal.y+normal.z*normal.z)
             if(!len.isFinite()||len<1e-5f)return null

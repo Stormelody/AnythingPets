@@ -42,27 +42,43 @@ def skin(u,a):
     top,low,w=profile(x)
     c=cos(a)
     y=(top+low)/2+(top-low)*c/2
+    # A shallow lip groove wraps into the cheek. Soften it at the eye.
+    angle=abs(np.arccos(c))
+    lip=1.35+.43*min(1,x/.22)**1.5-.18*max(0,min(1,(x-.154)/.041))**2
+    # Blend a brow and the base of the eye into the cheek instead of
+    # placing the cornea directly on a smooth cylinder.
+    orbit=((x-.216)/.032)**2+((y*1.12+.008)/.022)**2
+    w+=.0041*np.exp(-orbit)*(.9+2.7*y)
+    if x<.197:
+        w-=.0021*np.exp(-((angle-lip)/.066)**2)*min(1,x*110,(.197-x)*80)
     if c<-.28 and x<.55:
-        y+=.0007*cos(34*a)*min(1,x*10,(.55-x)*12)*(-c-.28)
+        y+=.00105*cos(34*a)*min(1,x*10,(.55-x)*12)*(-c-.28)
     return x-.5,y*1.12,w*1.075*sin(a),.01+.96*x,.02+.96*a/(2*pi),0
-section(128,76,skin)
+section(140,88,skin)
 def atlas(k):return (.96,.08+.14*k)
 for sign in [1,-1]:
     # Paired crescent flukes and long, tapered flippers.
     def fluke(u,a):
         front=.874+.119*u**1.8
-        back=.95+.077*u**.58-.034*u**3
-        return ((front+back)/2-.5+(back-front)*.5*sin(a),.019*u*u+.011*(1-u**1.6+.005)*cos(a),sign*(.0001+.151*u),*atlas(0),0)
+        back=.945+.088*u**.56-.040*u**3
+        return ((front+back)/2-.5+(back-front)*.5*sin(a),.019*u*u+.011*(1-u**1.6+.005)*cos(a),sign*(.0001+.151*u),.936+.05*u,.05+.06*(1-cos(a))/2,0)
     section(32,22,fluke,sign==1)
     def fin(u,a):
-        w=.031*(.68+.65*sin(pi*u))*(1.005-u)**.52
-        return (-.204+.157*u+w*sin(a),-.035-.089*u+.047*u**3+.009*(1.015-u)**.57*cos(a),sign*(.060+.128*u-.033*u*u),*atlas(1),sign)
+        w=.031*(.88+.50*sin(pi*u))*(1.005-u)**.58
+        return (-.204+.157*u+w*sin(a),-.033-.105*u+.046*u**3+.013*(1.015-u)**.81*cos(a),sign*(.060+.128*u-.033*u*u),.936+.05*u,.19+.06*(1-cos(a))/2,sign)
     section(26,18,fin,sign==1)
-    for dx,dy,z,r,col in [(0,0,.091,.017,2),(-.001,.0004,.096,.015,3),(-.005,.005,.108,.0039,4),(.005,-.003,.110,.0019,4)]:
+    for dx,dy,z,r,col in [(0,0,.091,.0142,2),(-.0007,.00025,.092,.0128,3),(-.004,.0037,.1033,.00215,4),(.004,-.002,.1037,.00090,4)]:
         def eye(u,a):
             q=(u-.5)*3.135
             return (-.284+dx+r*sin(q),-.008+dy+.87*r*cos(q)*cos(a),sign*(z+r*cos(q)*sin(a)),*atlas(col),2)
         section(14,18,eye,sign<0)
+    # Individual upper and lower lids are driven by the dynamic mesh.
+    for upper in [True,False]:
+        def lid(u,a):
+            theta=(1 if upper else -1)*(1+.68*u)
+            part=sign*((3 if upper else 5)+u)
+            return (-.284+.016*cos(a),-.008+.0136*sin(a)*sin(theta),sign*(.091+.0168*sin(a)*cos(theta)),.936+.05*u,.78 if upper else .83,part)
+        section(8,28,lid,upper==(sign>0))
     def blow(u,a):
         q=(u-.5)*3.135
         return (-.27+.012*sin(q),.088+.002*cos(a)*cos(q)+.0025*sin(q),sign*(.005+.0028*sin(a)*cos(q)),*atlas(2),0)
@@ -98,12 +114,31 @@ color+=np.exp(-((t-.45)/.32)**2)[...,None]*np.array([11,21,21])
 for sx,sy,r in [(.245,1.71,.007),(.26,1.65,.005),(.256,1.81,.004),(.275,1.77,.003)]:
     color+=sat((1-((x-sx)**2+(.082*(t-sy))**2)/r**2)*2)[...,None]*np.array([63,59,45])
 
-lip=1.32+.47*sat(x/.22)**1.5-.34*sat((x-.163)/.053)**2
-edge=sat(1.6-np.abs(t-lip)*46)*sat((.216-x)*110)
-color=color*(1-edge[...,None]*.78)
+lip=1.35+.43*sat(x/.22)**1.5-.18*sat((x-.154)/.041)**2
+edge=sat(1.45-np.abs(t-lip)*53)*sat((.195-x)*92)
+color=color*(1-edge[...,None]*.70)
+color+=np.exp(-((t-lip-.055)/.046)**2)[...,None]*sat((.195-x)*72)[...,None]*np.array([14,17,16])
+orbit=((x-.216)/.024)**2+((t-1.64)/.178)**2
+color*=1-.27*np.exp(-orbit)[...,None]
 for k,rgb in enumerate([(53,104,140),(86,128,156),(22,48,66),(5,16,27),(240,255,255)]):
     u,vv=atlas(k)
     color[int((vv-.05)*H):int((vv+.05)*H),int(.93*W):]=rgb
+# Use the reserved columns of the atlas for fin edges and eyelid rims.
+for k in [0,1,5]:
+    left=int(.93*W)
+    top=int((.03+.14*k)*H)
+    bottom=int((.13+.14*k)*H)
+    region=color[top:bottom,left:]
+    h,w=region.shape[:2]
+    yy,xx=np.mgrid[:h,:w]
+    root=sat((xx/w-.08)/.72)
+    base=np.array([47,99,133]) if k!=1 else np.array([66,126,158])
+    if k==5:
+        base=np.array([47,108,144])
+        shade=28*root-17*np.exp(-((root-.04)/.18)**2)+12*yy/h
+    else:
+        shade=28*root**4+41*sat((yy/h-.42)*2.8)+4*np.cos(xx*.17+yy*.08)
+    region[:]=base+(shade+1.5*rng.normal(size=shade.shape))[...,None]
 Image.fromarray(np.clip(color,0,255).astype('uint8')).save(out/'calf.png')
 print(len(v),'vertices',len(f)//3,'triangles',np.ptp(v[:,0]),'length')
 

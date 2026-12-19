@@ -60,13 +60,15 @@ internal class PalmReader {
 internal class Signals(private val db:android.content.SharedPreferences){
     val patterns=mutableStateMapOf<Cue,String>()
     val skills=mutableStateMapOf<Cue,Int>()
-    private val misses=mutableMapOf<Cue,Int>()
-    val tasks=listOf(Cue.WAVE,Cue.CLAP)
+    private val misses=mutableStateMapOf<Cue,Int>()
+    val basics=listOf(Cue.WAVE,Cue.CLAP)
+    val tasks=basics+Cue.ROLL
+    val known get()=tasks.filter{code(it).isNotEmpty()}
     init {
         for(k in tasks){
-            val old=if(k==Cue.WAVE)"obeyWave" else "obeyClap"
+            val old=when(k){Cue.WAVE->"obeyWave";Cue.CLAP->"obeyClap";Cue.ROLL->"obeyRoll"}
             val count=db.getInt(old,0)
-            val default=if(count==0)0 else if(k==Cue.WAVE)11 else 4
+            val default=if(count==0 || k==Cue.ROLL)0 else if(k==Cue.WAVE)11 else 4
             patterns[k]=db.getInt("motion"+k.name,default).toString().takeIf{valid(it)}?:""
             skills[k]=if(code(k).isEmpty())0 else db.getInt("success"+k.name,count).coerceIn(0,MASTERY)
             misses[k]=db.getInt("miss"+k.name,0).coerceIn(0,2)

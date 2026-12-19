@@ -52,10 +52,10 @@ internal class Skin(private val source:FloatArray,val target:FloatArray=FloatArr
         val py=-weight*spine[69*12+1]
         val pz=-weight*spine[69*12+2]
         val flap=.41f*sin(phase+.6f)*stroke+.62f*curl+.165f*cos(phase*.43f)-.29f+(ex?.fan?:0f)
-        val lx=cos(flap+bank)
-        val ly=sin(flap+bank)
-        val rx=cos(flap-bank)
-        val ry=sin(flap-bank)
+        val left=flap+bank*.65f+(ex?.leftFin?:0f)
+        val right=flap-bank*.65f+(ex?.rightFin?:0f)
+        val lx=cos(left);val ly=sin(left)
+        val rx=cos(right);val ry=sin(right)
         var j=0
         for(i in source.indices step 9){
             val u=((source[i]+.5f)*256f).coerceIn(0f,255.9999f)
@@ -68,16 +68,28 @@ internal class Skin(private val source:FloatArray,val target:FloatArray=FloatArr
             var ny=source[i+4]
             var nz=source[i+5]
             val part=source[i+8]
-            if(part==2f){
-                vy=-.008f+(vy+.008f)*(.07f+.93f*eye)
-                vz*=.979f+.021f*eye
-            }
-            else if(part!=0f){
+            if(abs(part)>=3f){
+                // Eye stays round. Each lid rotates across the cornea,
+                // anchored at its outer rim, with a longer upper stroke.
+                val upper=abs(part)<5f
+                val t=abs(part)-(if(upper)3f else 5f)
+                val delta=(if(upper)-1.13f else .87f)*(1f-eye)*(1f-t)
+                val c=cos(delta);val sn=sin(delta);val side=sign(part)
+                val y=(vy+.008f)/.0136f
+                val z=(side*vz-.091f)/.0168f
+                vy=-.008f+.0136f*(y*c+z*sn)
+                vz=side*(.091f+.0168f*(z*c-y*sn))
+                val y0=ny
+                ny=ny*c+nz*side*sn
+                nz=nz*c-y0*side*sn
+            }else if(abs(part)==1f){
                 val fc=if(part>0) lx else rx
                 val fs=if(part>0) ly else ry
                 val dy=vy+.037f
                 val dz=(vz*part-.060f)*1.22f
-                vy=-.037f+dy*fc+dz*fs+.016f*(dz/.10f).pow(2)*sin(phase-1.7f*dz/.10f+part*.46f)
+                val tip=(dz/.106f).coerceIn(0f,1.15f)
+                val flex=(.004f+.009f*stroke)*tip*tip*sin(phase-1.9f*tip+part*.52f)
+                vy=-.037f+dy*fc+dz*fs+flex
                 vz=part*(.060f+dz*fc-dy*fs)
                 val original=ny
                 ny=ny*fc+nz*part*fs
@@ -85,7 +97,7 @@ internal class Skin(private val source:FloatArray,val target:FloatArray=FloatArr
             }
             if(part==0f && u>218f) {
                 val tip=(abs(vz)*6.6f).coerceIn(0f,1f)
-                vy+=tip*tip*.032f*stroke*sin(phase-5.85f)
+                vy+=tip*tip*.029f*stroke*sin(phase-5.28f-.81f*tip+.19f*sign(vz))
             }
             if (bite>0f && u<56f && part==0f) {
                 val lower=((.021f-vy)*37f).coerceIn(0f,1f)

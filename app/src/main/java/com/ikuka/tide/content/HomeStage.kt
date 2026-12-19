@@ -151,7 +151,7 @@ fun HomeStage(){
             if(dome.selfEnabled!=pet.catalog)dome.enabled=pet.catalog
             pet.step(e.deltaTime.coerceIn(0f,.07f))
             val l=pet.life
-            val needsRoom=pet.guided || !l.admitted
+            val needsRoom=pet.guided || !l.admitted || l.freeOrders || l.lesson!=null
             if(needsRoom!=lowered){
                 lowered=needsRoom
                 menuPose.position=Vector3(.03f,if(lowered)-.365f else -.281f,-.96f)
@@ -167,7 +167,7 @@ fun HomeStage(){
             val window=l.marks[Place.WINDOW]
             val visible=!pet.catalog && window!=null && l.visit==Place.WINDOW && l.folded
             if(bell!=null && bell.selfEnabled!=visible)bell.enabled=visible
-            val listening=pet.training!=null && l.gestureOn && !pet.catalog && pet.demoWall==null
+            val listening=(pet.training!=null || l.freeOrders) && l.gestureOn && !pet.catalog && pet.demoWall==null
             if(echo!=null && echo.selfEnabled!=listening)echo.enabled=listening
             if(visible){
                 bellPose.position=Vector3(window.x,window.y+.54f,window.z)

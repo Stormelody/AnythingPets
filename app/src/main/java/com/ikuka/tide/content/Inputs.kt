@@ -64,12 +64,11 @@ internal class Inputs(val pet:Pet){
     private var frame:RoomFrame?=null
     private val reader=PalmReader()
     private var touching=false
-    private var scannedAt=-10f
     private var previousMode=""
     fun start(){runCatching{hmd.start()}}
-    fun stop(){runCatching{hmd.stop()};if(l.gestureOn)runCatching{provider.stop()}}
+    fun stop(){reader.clear();if(l.handDeadline>=0)l.clearInput();runCatching{hmd.stop()};if(l.gestureOn)runCatching{provider.stop()}}
     fun toggle(){
-        reader.clear();l.input=""
+        reader.clear();l.handDeadline=-1f
         if(l.gestureOn){
             runCatching { provider.stop() }
             l.handStatus="可用面板练习";l.gestureOn=false
@@ -103,11 +102,8 @@ internal class Inputs(val pet:Pet){
         val a=data?.left?.joint(HandJoint.Index.PALM)?.position?.takeIf{it.length()>.01f}
         val b=data?.right?.joint(HandJoint.Index.PALM)?.position?.takeIf{it.length()>.01f}
         val p=b?:a
-        val mode="${l.recording} ${pet.training} ${pet.canInput} ${l.singing}"
+        val mode="${l.freeOrders} ${l.recording} ${pet.training} ${pet.canInput} ${l.singing}"
         if(mode!=previousMode){previousMode=mode;reader.clear();touching=false}
-        if(l.current-scannedAt>2f && !l.recording && scannedAt>=0f){
-            l.input="";scannedAt=-10f;reader.clear()
-        }
         if(p==null){reader.clear();l.handStatus="等待手掌入镜";touching=false;return}
         l.handStatus=if(a!=null && b!=null)"双手 · 拍手" else "单手 · 上抬或左右挥"
         if(!pet.canTouch){reader.clear();touching=false;return}
@@ -124,13 +120,12 @@ internal class Inputs(val pet:Pet){
                         val q=palm+delta*(pet.length*.21f/delta.length())
                         Site(q.x,q.y,q.z)
                     }else null
-                    pet.stroke(key,hand)
-                    scannedAt=if(!l.recording && l.input.isNotEmpty())l.current else -10f
+                    pet.stroke(key,hand,true)
                 }
                 return
             }
         }else reader.clear()
-        if(pet.canPat && pet.training==null){
+        if(pet.canPat && pet.training==null && !l.freeOrders){
             val head=pet.pose
             val base=Vector3(.04f+head.x*pet.scale,head.y*pet.scale,head.z*pet.scale)
             val tip=base+com.pico.spatial.core.math.EulerAngles(head.pitch,head.yaw,head.roll).toQuat()
@@ -170,7 +165,18 @@ internal class Inputs(val pet:Pet){
             hypot(n.x,n.z)<.5f -> return null
             else -> Site(n.x,0f,n.z)
         }
-        return Barrier.from(kind,center,normal,pet.view)
+        if(flat)return Barrier.from(kind,center,normal,pet.view)
+        val size=anchor.boundingBoxSize
+        val radius=max(size.x,size.y)*.5f
+        // Anchor origins can be offset from the middle. Include the entire
+        // projected polygon, even when the box is rounded to smaller values.
+        val span=hypot(normal.x,normal.z)
+        var reach=0f
+        for(vertex in vertices){
+            val offset=frame?.direction(tr.quaternion.rotateVector(vertex))?:continue
+            reach=max(reach,abs(offset.z*normal.x-offset.x*normal.z)/span)
+        }
+        return Barrier.segment(kind,center,normal,pet.view,(if(reach>.025f)reach else radius)+.015f)
     }
     suspend fun scan(){
         if(l.scanning)return
